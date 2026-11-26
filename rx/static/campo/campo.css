@@ -102,3 +102,53 @@ body[data-cultivo="maiz"] .maiz-only { display: grid; }
 
 /* cloud version: who is logged in */
 .who { font-size: 12px; color: var(--tinta-suave); max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ficha de la unidad: everything about the unit being counted, without scrolling */
+.ficha { display: flex; flex-direction: column; gap: 10px; background: var(--fondo-elevado); padding: 14px; margin-bottom: 14px; }
+.ficha-head { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; }
+.ficha-title { display: flex; flex-direction: column; min-width: 0; }
+.u-name { font-family: var(--title); font-weight: 700; font-size: 32px; line-height: 1; letter-spacing: .5px; }
+.u-sub { font-size: 13px; color: var(--tinta-suave); }
+.u-pick { max-width: 46%; font-size: 15px !important; padding: 8px !important; }
+.ficha .where { margin: 0; padding: 8px 10px; font-size: 14px; }
+.u-reps { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-height: 28px; }
+.rep { font-size: 13px; padding: 4px 8px; border: 1px solid var(--led); background: color-mix(in srgb, var(--led) 18%, transparent); }
+.rep.next { border-style: dashed; border-color: var(--linea); background: transparent; color: var(--tinta-suave); }
+.u-stats { font-size: 13px; color: var(--tinta); margin-left: 4px; }
+.u-stats b { font-family: var(--title); font-size: 20px; font-weight: 700; }
+.count-row { display: flex; gap: 14px; align-items: flex-end; flex-wrap: wrap; }
+.count-box { flex: 0 0 150px; }
+.count-box label { display: block; margin-bottom: 4px; }
+.count-box .big-input { width: 100%; text-align: center; caret-color: var(--led); }
+.count-row .result { padding: 0; gap: 16px; }
+.keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.key { font-family: var(--title); font-size: 30px; font-weight: 700; padding: 10px 0; min-height: 58px; background: var(--fondo); color: var(--tinta); border: 1px solid var(--linea); }
+.key:active { background: var(--led); }
+.key.key-fn { font-size: 24px; color: var(--tinta-suave); }
+.muestra { border: 1px solid var(--linea); padding: 0 10px; }
+.muestra summary { cursor: pointer; padding: 10px 0; font-size: 14px; color: var(--tinta-suave); list-style: none; }
+.muestra summary::after { content: "  ✎ cambiar"; color: var(--led); }
+.muestra[open] summary::after { content: "  ▲"; }
+.extras { display: flex; gap: 8px; align-items: stretch; }
+.extras .photo-btn { flex: none; display: flex; align-items: center; }
+.extras textarea { flex: 1; min-height: 46px; }
+#btn-save { width: 100%; font-size: 26px; padding: 14px; }
+
+/* avance: one row per density of the Rx, one box per hexagon; brighter = more repetitions */
+.card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.avance { display: flex; flex-direction: column; gap: 8px; }
+.av-row { display: grid; grid-template-columns: 92px 1fr; gap: 8px; align-items: center; }
+.av-label { font-size: 13px; line-height: 1.2; }
+.av-label b { font-family: var(--title); font-size: 20px; font-weight: 700; display: block; }
+.av-label span { color: var(--tinta-suave); font-size: 12px; }
+.av-cells { display: flex; flex-wrap: wrap; gap: 6px; }
+.av-cell { min-width: 44px; height: 40px; padding: 0 6px; font-size: 16px; font-weight: 600; font-family: var(--body); border: 1px solid var(--linea); background: var(--fondo); color: var(--tinta-suave); text-transform: none; letter-spacing: 0; }
+.av-cell.n1 { background: color-mix(in srgb, var(--led) 35%, var(--fondo)); color: var(--tinta); }
+.av-cell.n2 { background: color-mix(in srgb, var(--led) 65%, var(--fondo)); color: var(--tinta); }
+.av-cell.n3 { background: var(--led); color: var(--blanco); border-color: var(--led); }
+.av-cell.is-sel { outline: 2px solid var(--blanco); outline-offset: 1px; }
+.av-cell.zona { min-width: 64px; font-size: 13px; }
+
+body[data-cultivo="maiz"] .field.maiz-only { display: flex; }
+.ficha textarea { font: inherit; font-size: 16px; padding: 10px; border: 1px solid var(--linea); background: var(--fondo); color: var(--tinta); resize: vertical; }
+@media (max-width: 900px) { #cmap { height: 40vh; } }

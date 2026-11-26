@@ -74,48 +74,66 @@
         <p class="hint">Tocá un hexágono o un ambiente para ver su densidad y contar ahí.</p>
       </div>
       <div class="panel-col">
-        <div class="where" id="where" data-state="none">Esperando GPS…</div>
-        <form id="form" class="card count-form" autocomplete="off" novalidate>
-          <div class="field">
-            <label for="f-unidad">Unidad</label>
-            <select id="f-unidad" required></select>
-            <small id="f-unidad-info"></small>
+        <form id="form" class="ficha" autocomplete="off" novalidate>
+          <div class="ficha-head">
+            <div class="ficha-title">
+              <span class="u-name" id="u-name">Elegí dónde contar</span>
+              <span class="u-sub" id="f-unidad-info"></span>
+            </div>
+            <select id="f-unidad" class="u-pick" aria-label="Elegir o cambiar la unidad" required></select>
           </div>
-          <div class="grid3">
-            <div class="field"><label for="f-surcos">Surcos</label><input id="f-surcos" type="number" inputmode="numeric" min="1" max="10" step="1" required></div>
-            <div class="field"><label for="f-metros">Metros</label><input id="f-metros" type="number" inputmode="decimal" min="0.5" max="100" step="0.1" required></div>
-            <div class="field"><label for="f-surco">Entre surcos (m)</label><input id="f-surco" type="number" inputmode="decimal" min="0.15" max="1.2" step="0.01" required></div>
+          <div class="where" id="where" data-state="none">Esperando GPS…</div>
+          <div class="u-reps" id="u-reps" aria-live="polite"></div>
+          <div class="count-row">
+            <div class="count-box">
+              <label for="f-contadas">Plantas contadas</label>
+              <input id="f-contadas" class="big-input" type="text" inputmode="none" autocomplete="off" maxlength="4" placeholder="0" required>
+            </div>
+            <div class="result" id="result" aria-live="polite">
+              <div><span class="num-big" id="r-plha">—</span> <span class="hint">pl/ha</span></div>
+              <div><span class="num-big" id="r-obj">—</span> <span class="hint" id="r-obj-label">del objetivo</span></div>
+            </div>
           </div>
-          <div class="field">
-            <label for="f-contadas">Plantas contadas</label>
-            <input id="f-contadas" class="big-input" type="number" inputmode="numeric" min="0" step="1" required>
+          <div class="keypad" id="keypad">
+            <button type="button" class="key" data-k="1" aria-label="1">1</button>
+            <button type="button" class="key" data-k="2" aria-label="2">2</button>
+            <button type="button" class="key" data-k="3" aria-label="3">3</button>
+            <button type="button" class="key" data-k="4" aria-label="4">4</button>
+            <button type="button" class="key" data-k="5" aria-label="5">5</button>
+            <button type="button" class="key" data-k="6" aria-label="6">6</button>
+            <button type="button" class="key" data-k="7" aria-label="7">7</button>
+            <button type="button" class="key" data-k="8" aria-label="8">8</button>
+            <button type="button" class="key" data-k="9" aria-label="9">9</button>
+            <button type="button" class="key key-fn" data-k="C" aria-label="Borrar todo">C</button>
+            <button type="button" class="key" data-k="0" aria-label="0">0</button>
+            <button type="button" class="key key-fn" data-k="&lt;" aria-label="Borrar un número">⌫</button>
           </div>
-          <div class="grid2 maiz-only">
-            <div class="field"><label for="f-dobles">Dobles</label><input id="f-dobles" type="number" inputmode="numeric" min="0" step="1"></div>
-            <div class="field"><label for="f-fallas">Fallas</label><input id="f-fallas" type="number" inputmode="numeric" min="0" step="1"></div>
-          </div>
-          <div class="result" id="result" aria-live="polite">
-            <div><span class="num-big" id="r-plha">—</span> <span class="hint">pl/ha</span></div>
-            <div><span class="num-big" id="r-obj">—</span> <span class="hint" id="r-obj-label">del objetivo</span></div>
-          </div>
-          <div class="grid2">
-            <div class="field"><label for="f-estadio">Estadio</label>
-              <select id="f-estadio"><option value="">—</option><option>VE</option><option>VC</option><option>V1</option><option>V2</option><option>V3</option><option>V4</option><option>V5</option><option>V6</option><option>V7</option><option>V8</option><option>V9</option><option>V10</option></select></div>
-            <div class="field"><label for="f-foto">Foto</label>
-              <label class="button secondary photo-btn" for="f-foto">Sacar foto</label>
-              <input id="f-foto" type="file" accept="image/*" capture="environment" hidden></div>
+          <details class="muestra" id="muestra">
+            <summary id="muestra-sum">Muestra</summary>
+            <div class="grid3">
+              <div class="field"><label for="f-surcos">Surcos</label><input id="f-surcos" type="number" inputmode="numeric" min="1" max="10" step="1" required></div>
+              <div class="field"><label for="f-metros">Metros</label><input id="f-metros" type="number" inputmode="decimal" min="0.5" max="100" step="0.1" required></div>
+              <div class="field"><label for="f-surco">Entre surcos (m)</label><input id="f-surco" type="number" inputmode="decimal" min="0.15" max="1.2" step="0.01" required></div>
+            </div>
+            <div class="grid3">
+              <div class="field"><label for="f-estadio">Estadio</label>
+                <select id="f-estadio"><option value="">—</option><option>VE</option><option>VC</option><option>V1</option><option>V2</option><option>V3</option><option>V4</option><option>V5</option><option>V6</option><option>V7</option><option>V8</option><option>V9</option><option>V10</option></select></div>
+              <div class="field maiz-only"><label for="f-dobles">Dobles</label><input id="f-dobles" type="number" inputmode="numeric" min="0" step="1"></div>
+              <div class="field maiz-only"><label for="f-fallas">Fallas</label><input id="f-fallas" type="number" inputmode="numeric" min="0" step="1"></div>
+            </div>
+          </details>
+          <div class="extras">
+            <label class="button secondary photo-btn" for="f-foto">Foto</label>
+            <input id="f-foto" type="file" accept="image/*" capture="environment" hidden>
+            <textarea id="f-obs" rows="1" maxlength="500" placeholder="Comentario (opcional)" aria-label="Comentario"></textarea>
           </div>
           <img id="f-foto-prev" class="foto-prev" alt="Foto del recuento" hidden>
-          <div class="field"><label for="f-obs">Comentario</label><textarea id="f-obs" rows="2" maxlength="500" placeholder="Plantas con daño de trips, suelo encostrado, falla de siembra…"></textarea></div>
           <p class="msg msg-error" id="form-error" hidden></p>
-          <div class="actions"><button type="submit" id="btn-save">Guardar recuento</button></div>
+          <button type="submit" id="btn-save">Guardar recuento</button>
         </form>
         <div class="card">
-          <h2>Por densidad</h2>
-          <table class="dens-table">
-            <thead><tr><th class="left">Rx</th><th>Contadas</th><th>n</th><th>pl/ha</th><th id="dens-obj">% obj.</th></tr></thead>
-            <tbody id="dens-body"></tbody>
-          </table>
+          <div class="card-head"><h2>Avance</h2><span class="hint">Tocá una casilla para contar ahí</span></div>
+          <div class="avance" id="avance"></div>
         </div>
         <div class="card">
           <h2>Recuentos del lote</h2>
@@ -129,7 +147,7 @@
 <script>window.CAMPO = {
   backend: {"bundle": "/campo/lotes.enc", "kind": "archivo"},
   api: "/campo/api/lotes", post: "/campo/api/recuentos",
-  sw: "/campo/sw.js", scope: "/campo/", version: "070632e99a1e",
+  sw: "/campo/sw.js", scope: "/campo/", version: "9b8738306e87",
   syncTag: "recuentos"
 };</script>
 <script src="/rx/static/vendor/leaflet.js"></script>

@@ -292,54 +292,131 @@
     return counts;
   }
 
-  // One row per density of the Rx (checks first, then zones): units counted, n, mean and % of the target.
-  function densityRows(lot, recs, counts) {
-    const rows = new Map();
-    lot.unidades.forEach((u) => {
-      const key = u.tipo + "|" + u.densidad;
-      if (!rows.has(key)) rows.set(key, { tipo: u.tipo, densidad: u.densidad, units: 0, counted: 0, vals: [], name: u.nombre });
-      const row = rows.get(key);
-      row.units++;
-      if (counts[u.id]) row.counted++;
-    });
-    const byId = new Map(lot.unidades.map((u) => [u.id, u]));
-    recs.forEach((r) => {
-      const u = byId.get(r.unidad_id);
-      if (u) rows.get(u.tipo + "|" + u.densidad).vals.push(r.pl_ha);
-    });
-    return [...rows.values()].sort((a, b) => (a.tipo === b.tipo ? a.densidad - b.densidad : a.tipo === "check" ? -1 : 1));
+  // Order of saving: tomado_at has seconds, so two counts in the same second keep their order by saved_ms.
+  const byTime = (a, b) => (a.tomado_at === b.tomado_at ? (a.saved_ms || 0) - (b.saved_ms || 0) : a.tomado_at < b.tomado_at ? -1 : 1);
+
+  function mean(vals) { return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null; }
+
+  // CV % of the repetitions; needs two.
+  function cv(vals) {
+    if (vals.length < 2) return null;
+    const m = mean(vals);
+    const sd = Math.sqrt(vals.reduce((a, v) => a + (v - m) ** 2, 0) / (vals.length - 1));
+    return m ? 100 * sd / m : null;
   }
 
-  function renderDensity(lot, recs, counts) {
-    const tbody = $("dens-body");
-    tbody.innerHTML = "";
-    $("dens-obj").textContent = lot.cultivo === "maiz" ? "Logro" : "% obj.";
-    densityRows(lot, recs, counts).forEach((row) => {
-      const tr = document.createElement("tr");
-      const mean = row.vals.length ? row.vals.reduce((a, b) => a + b, 0) / row.vals.length : null;
-      const label = row.tipo === "check" ? `Checks ${kilo(row.densidad)}` : (row.units === 1 ? row.name : `Ambientes ${kilo(row.densidad)}`);
-      const unitWord = row.tipo === "check" ? "hex." : "amb.";
-      [label, `${row.counted} de ${row.units} ${unitWord}`, String(row.vals.length), mean == null ? "—" : nf0.format(mean),
-        mean == null ? "—" : Math.round(100 * mean / row.densidad) + " %"].forEach((text, i) => {
-        const td = document.createElement("td");
-        td.textContent = text;
-        if (i === 0) td.className = "left";
-        tr.appendChild(td);
+  function pct(value, target) { return target ? Math.round(100 * value / target) + " %" : "—"; }
+
+  // Avance: one row per density of the Rx (checks), one box per hexagon with its repetitions, then the
+  // zones. A box is brighter with 1, 2, 3+ repetitions; tapping it counts there.
+  function renderAvance(lot, recs, counts) {
+    const box = $("avance");
+    box.innerHTML = "";
+    const sel = selectedUnit();
+    const row = (title, sub, units, zone) => {
+      const div = document.createElement("div");
+      div.className = "av-row";
+      const label = document.createElement("div");
+      label.className = "av-label";
+      label.innerHTML = "<b></b><span></span>";
+      label.querySelector("b").textContent = title;
+      label.querySelector("span").textContent = sub;
+      const cells = document.createElement("div");
+      cells.className = "av-cells";
+      units.forEach((u) => {
+        const n = counts[u.id] || 0;
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = `av-cell n${Math.min(n, 3)}` + (zone ? " zona" : "") + (sel && sel.id === u.id ? " is-sel" : "");
+        b.textContent = zone ? `${kilo(u.densidad)} · ${n}` : String(n);
+        b.title = `${u.nombre}: ${n} repetición(es)`;
+        b.setAttribute("aria-label", b.title);
+        b.addEventListener("click", () => { pickUnit(u); $("form").scrollIntoView({ behavior: "smooth", block: "start" }); });
+        cells.appendChild(b);
       });
-      if (!row.vals.length) tr.className = "muted";
-      tbody.appendChild(tr);
+      div.append(label, cells);
+      box.appendChild(div);
+    };
+    const byUnit = (u) => recs.filter((r) => r.unidad_id === u.id).map((r) => r.pl_ha);
+    const checks = lot.unidades.filter((u) => u.tipo === "check");
+    [...new Set(checks.map((u) => u.densidad))].sort((a, b) => a - b).forEach((d) => {
+      const units = checks.filter((u) => u.densidad === d).sort((a, b) => a.nombre.localeCompare(b.nombre));
+      const m = mean(units.flatMap(byUnit));
+      row(kilo(d), m == null ? "sin recuentos" : `${nf0.format(m)} · ${pct(m, d)}`, units, false);
     });
+    const zones = lot.unidades.filter((u) => u.tipo === "zona").sort((a, b) => a.densidad - b.densidad);
+    if (zones.length) {
+      const m = mean(zones.flatMap(byUnit));
+      row("Ambientes", m == null ? "sin recuentos" : `media ${nf0.format(m)}`, zones, true);
+    }
+  }
+
+  // The unit card: name, target, each repetition already counted there, and their mean, % and CV.
+  function renderUnitCard() {
+    const lot = state.lot, u = selectedUnit();
+    const reps = $("u-reps");
+    reps.innerHTML = "";
+    if (!lot || !u) {
+      $("u-name").textContent = "Elegí dónde contar";
+      $("f-unidad-info").textContent = "Pará en el hexágono o tocalo en el mapa";
+      $("btn-save").textContent = "Guardar recuento";
+      return;
+    }
+    $("u-name").textContent = u.nombre;
+    $("f-unidad-info").textContent = `${u.tipo === "check" ? "Check" : "Ambiente"} · objetivo ${nf0.format(u.densidad)} ${lot.dens_unidad}`;
+    const mine = (state.recs || []).filter((r) => r.unidad_id === u.id).sort(byTime);
+    mine.forEach((r, i) => {
+      const chip = document.createElement("span");
+      chip.className = "rep";
+      chip.textContent = `R${i + 1} ${kilo(r.pl_ha)}`;
+      chip.title = `${nf0.format(r.pl_ha)} pl/ha · ${r.contadas} plantas`;
+      reps.appendChild(chip);
+    });
+    const next = document.createElement("span");
+    next.className = "rep next";
+    next.textContent = `R${mine.length + 1} …`;
+    reps.appendChild(next);
+    if (mine.length) {
+      const vals = mine.map((r) => r.pl_ha), m = mean(vals), c = cv(vals);
+      const stats = document.createElement("span");
+      stats.className = "u-stats";
+      stats.innerHTML = "Media <b></b> · <span class='p'></span>" + (c == null ? "" : " · CV <span class='c'></span>");
+      stats.querySelector("b").textContent = nf0.format(m);
+      stats.querySelector(".p").textContent = `${pct(m, u.densidad)} ${lot.cultivo === "maiz" ? "de logro" : "del objetivo"}`;
+      if (c != null) stats.querySelector(".c").textContent = c.toFixed(1).replace(".", ",") + " %";
+      reps.appendChild(stats);
+    }
+    $("btn-save").textContent = `Guardar R${mine.length + 1}`;
+  }
+
+  // The sample rarely changes between repetitions: one line, tap to change it.
+  function updateMuestra() {
+    const surcos = $("f-surcos").value, metros = $("f-metros").value, surco = $("f-surco").value, est = $("f-estadio").value;
+    $("muestra-sum").textContent = `${surcos} surco${surcos === "1" ? "" : "s"} × ${String(metros).replace(".", ",")} m · ` +
+      `${String(surco).replace(".", ",")} m entre surcos · ${est || "sin estadio"}`;
+  }
+
+  function onKey(k) {
+    const input = $("f-contadas");
+    if (k === "C") input.value = "";
+    else if (k === "<") input.value = input.value.slice(0, -1);
+    else if (input.value.length < 4) input.value = (input.value === "0" ? "" : input.value) + k;
+    $("form-error").hidden = true;
+    compute();
   }
 
   async function renderRecs() {
     const lot = state.lot;
-    const recs = (await DB.byLote(lot.id)).sort((a, b) => (a.tomado_at < b.tomado_at ? 1 : -1));
+    const recs = (await DB.byLote(lot.id)).sort((a, b) => byTime(b, a));
+    state.recs = recs;
     const counts = await countsByUnit(lot);
+    state.counts = counts;
     const done = lot.unidades.filter((u) => counts[u.id]).length;
     $("lote-avance").textContent = `${done} de ${lot.unidades.length} unidades con recuento`;
     $("lote-bar").style.width = (100 * done / lot.unidades.length) + "%";
     state.map.paintCounts(lot, counts);
-    renderDensity(lot, recs, counts);
+    renderAvance(lot, recs, counts);
+    renderUnitCard();
     const ul = $("rec-list");
     ul.innerHTML = recs.length ? "" : '<li class="hint">Todavía no hay recuentos en este lote.</li>';
     recs.forEach((r) => {
@@ -420,8 +497,7 @@
     if (state.manualUnit) {
       const u = selectedUnit();
       el.dataset.state = u ? "core" : "none";
-      text(u ? "Elegida a mano: " : "Elegí la unidad.");
-      if (u) { bold(u.nombre); text(` · ${u.tipo === "check" ? "check" : "ambiente"} de ${kilo(u.densidad)}`); }
+      text(u ? "Elegida a mano (sin GPS)" : "Elegí la unidad.");
       if (state.pos) el.appendChild(button("Usar GPS", () => { state.manualUnit = false; onPosition(state.pos); }, true));
       return;
     }
@@ -437,9 +513,8 @@
       return;
     }
     const u = hit.unidad;
-    text("Estás en ");
-    bold(u.nombre);
-    let note = u.tipo === "check" ? ` · check de ${kilo(u.densidad)}` : ` · ambiente de ${kilo(u.densidad)}`;
+    // The unit's name is already the card's title: this line only says how sure the location is.
+    let note = u.tipo === "check" ? "Dentro del hexágono" : "Dentro del ambiente";
     el.dataset.state = "core";
     if (u.tipo === "check" && hit.en_nucleo === false) {
       el.dataset.state = "edge";
@@ -469,7 +544,12 @@
     const lot = state.lot;
     if (!lot) return;
     const u = selectedUnit();
-    $("f-unidad-info").textContent = u ? `Objetivo de la Rx: ${nf0.format(u.densidad)} ${lot.dens_unidad}` : "";
+    if ((u && u.id) !== state.cardUnit) {   // the unit changed: its card and the highlighted box follow
+      state.cardUnit = u && u.id;
+      renderUnitCard();
+      if (state.recs) renderAvance(lot, state.recs, state.counts || {});
+    }
+    updateMuestra();
     const pl = plantsPerHa(Number($("f-contadas").value), Number($("f-surcos").value), Number($("f-metros").value),
       Number($("f-surco").value));
     const typed = $("f-contadas").value !== "";
@@ -541,7 +621,7 @@
       obs: $("f-obs").value.trim() || null, tomado_at: localISO(new Date()),
       // local only
       pl_ha: plantsPerHa(Number(contadas), surcos, metros, surco), unidad_nombre: u.nombre, densidad: u.densidad,
-      has_foto: !!state.photo, synced: false, error: null,
+      has_foto: !!state.photo, synced: false, error: null, saved_ms: Date.now(),
     };
     try {
       await DB.put("recuentos", rec);
@@ -794,6 +874,9 @@
     $("btn-fit").addEventListener("click", () => state.map && state.map.fit());
     $("form").addEventListener("submit", (e) => save(e).catch((err) => formError(err.message)));
     $("form").addEventListener("input", compute);
+    // Big on-screen keypad for the count (the field never opens Android's keyboard); a PC keyboard works too.
+    document.querySelectorAll("#keypad .key").forEach((b) => b.addEventListener("click", () => onKey(b.dataset.k)));
+    $("f-contadas").addEventListener("input", (e) => { e.target.value = e.target.value.replace(/\D/g, "").slice(0, 4); });
     $("f-unidad").addEventListener("change", () => {
       state.manualUnit = true;
       showWhere();
