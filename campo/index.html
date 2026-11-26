@@ -1,0 +1,142 @@
+<!-- rx_app/web/templates/campo/app.html : the field app. Works without signal once loaded (sw.js);
+     the lots and the counts live in the tablet (campo_db.js) and the counts go to the PC by themselves
+     whenever the PC answers (campo_sync.js, also from the service worker's background sync). -->
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>Recorrida · Semilla Plantada</title>
+<link rel="manifest" href="/campo/manifest.webmanifest">
+<link rel="stylesheet" href="/rx/static/vendor/leaflet.css">
+<style>:root { --fondo-grafico: #F1F1F1; --verde-stine: #009D57; --verde-profundo: #045A1D; --azul-maiz: #005FAE; --azul-profundo: #073763; --rotulo-ficha-soja: #00943A; --prefijo-soja: #028E56; --prefijo-maiz: #085EA9; --acento-maiz: #0B5394; --logo-verde: #15964B; --logo-azul: #1555A2; --negro-stine: #231F20; --blanco: #FFFFFF; --arena: #D8B89B; --tierra: #B38C69; --oliva-claro: #908B67; --oliva: #585F46; --oliva-profundo: #404828; --bestia: #5B4622; --corto: #BC4700; --testigo: #908B67; --fondo: #000000; --fondo-elevado: #1A1A1A; --tinta: #FFFFFF; --tinta-suave: #C8C8C8; --linea: #3A3A3A; --acento: #009D57; --regla-titulo: #009D57; --led: #009D57; --coral: #FF6969; --led-soja: #009D57; --led-maiz: #005FAE; }</style>
+<link rel="stylesheet" href="/rx/static/rx.css">
+<link rel="stylesheet" href="/rx/static/campo/campo.css">
+</head>
+<body class="campo" data-cultivo="">
+<header class="topbar campo-bar">
+  <a class="brand" href="#" data-nav="lotes">
+    <img src="/rx/static/logo_stine_agronomia.png" alt="Stine Agronomía">
+    <span>Recorrida</span>
+  </a>
+  <span class="net" id="net" role="status" aria-live="polite">…</span>
+  <span class="pending" id="pending" role="status" aria-live="polite"></span>
+  <span class="who" id="who"></span>
+  <button type="button" id="btn-relogin" hidden>Iniciar sesión</button>
+  <button type="button" id="btn-logout" class="secondary" hidden>Salir</button>
+  <button type="button" id="btn-sync" class="secondary">Sincronizar</button>
+  <button type="button" id="btn-backup" class="secondary">Respaldo</button>
+</header>
+<p class="msg msg-warning campo-toast" id="toast" role="alert" hidden></p>
+
+
+
+<main class="page campo-page">
+  <section id="view-login" class="narrow" hidden>
+    <h1>Recorrida a campo</h1>
+    <p class="hint" id="login-hint">Entrá con tu usuario una sola vez, con señal. Después la app funciona sin señal y envía los recuentos sola cuando vuelve.</p>
+    <form id="login-form" class="card" autocomplete="on">
+      <div class="field"><label for="login-email">Mail</label><input id="login-email" type="email" autocomplete="username" required></div>
+      <div class="field"><label for="login-pass">Contraseña</label><input id="login-pass" type="password" autocomplete="current-password" required></div>
+      <p class="msg msg-error" id="login-error" hidden></p>
+      <div class="actions"><button type="submit" id="btn-login">Entrar</button>
+        <button type="button" class="secondary" id="btn-login-back" hidden>Volver sin iniciar sesión</button></div>
+    </form>
+  </section>
+
+  <section id="view-lotes">
+    <div class="head-row">
+      <h1>Semilla Plantada 26/27</h1>
+      <p class="hint" id="lotes-info"></p>
+    </div>
+    <div id="lotes"><p class="hint">Cargando lotes…</p></div>
+  </section>
+
+  <section id="view-lote" hidden>
+    <div class="lote-head">
+      <button type="button" class="secondary" data-nav="lotes" aria-label="Volver a los lotes">‹ Lotes</button>
+      <div>
+        <h1 id="lote-nombre"></h1>
+        <p class="hint" id="lote-meta"></p>
+      </div>
+      <div class="lote-progress"><span id="lote-avance"></span><div class="bar"><i id="lote-bar"></i></div></div>
+    </div>
+    <div class="campo-split">
+      <div class="map-col">
+        <div id="cmap" aria-label="Mapa del lote"></div>
+        <div class="map-tools">
+          <button type="button" class="secondary" id="btn-center">Centrar en mí</button>
+          <button type="button" class="secondary" id="btn-fit">Ver lote</button>
+          <span class="gps" id="gps">GPS…</span>
+        </div>
+        <div class="legend" id="legend" aria-label="Referencias de la prescripción"></div>
+        <p class="hint">Tocá un hexágono o un ambiente para ver su densidad y contar ahí.</p>
+      </div>
+      <div class="panel-col">
+        <div class="where" id="where" data-state="none">Esperando GPS…</div>
+        <form id="form" class="card count-form" autocomplete="off" novalidate>
+          <div class="field">
+            <label for="f-unidad">Unidad</label>
+            <select id="f-unidad" required></select>
+            <small id="f-unidad-info"></small>
+          </div>
+          <div class="grid3">
+            <div class="field"><label for="f-surcos">Surcos</label><input id="f-surcos" type="number" inputmode="numeric" min="1" max="10" step="1" required></div>
+            <div class="field"><label for="f-metros">Metros</label><input id="f-metros" type="number" inputmode="decimal" min="0.5" max="100" step="0.1" required></div>
+            <div class="field"><label for="f-surco">Entre surcos (m)</label><input id="f-surco" type="number" inputmode="decimal" min="0.15" max="1.2" step="0.01" required></div>
+          </div>
+          <div class="field">
+            <label for="f-contadas">Plantas contadas</label>
+            <input id="f-contadas" class="big-input" type="number" inputmode="numeric" min="0" step="1" required>
+          </div>
+          <div class="grid2 maiz-only">
+            <div class="field"><label for="f-dobles">Dobles</label><input id="f-dobles" type="number" inputmode="numeric" min="0" step="1"></div>
+            <div class="field"><label for="f-fallas">Fallas</label><input id="f-fallas" type="number" inputmode="numeric" min="0" step="1"></div>
+          </div>
+          <div class="result" id="result" aria-live="polite">
+            <div><span class="num-big" id="r-plha">—</span> <span class="hint">pl/ha</span></div>
+            <div><span class="num-big" id="r-obj">—</span> <span class="hint" id="r-obj-label">del objetivo</span></div>
+          </div>
+          <div class="grid2">
+            <div class="field"><label for="f-estadio">Estadio</label>
+              <select id="f-estadio"><option value="">—</option><option>VE</option><option>VC</option><option>V1</option><option>V2</option><option>V3</option><option>V4</option><option>V5</option><option>V6</option><option>V7</option><option>V8</option><option>V9</option><option>V10</option></select></div>
+            <div class="field"><label for="f-foto">Foto</label>
+              <label class="button secondary photo-btn" for="f-foto">Sacar foto</label>
+              <input id="f-foto" type="file" accept="image/*" capture="environment" hidden></div>
+          </div>
+          <img id="f-foto-prev" class="foto-prev" alt="Foto del recuento" hidden>
+          <div class="field"><label for="f-obs">Comentario</label><textarea id="f-obs" rows="2" maxlength="500" placeholder="Plantas con daño de trips, suelo encostrado, falla de siembra…"></textarea></div>
+          <p class="msg msg-error" id="form-error" hidden></p>
+          <div class="actions"><button type="submit" id="btn-save">Guardar recuento</button></div>
+        </form>
+        <div class="card">
+          <h2>Por densidad</h2>
+          <table class="dens-table">
+            <thead><tr><th class="left">Rx</th><th>Contadas</th><th>n</th><th>pl/ha</th><th id="dens-obj">% obj.</th></tr></thead>
+            <tbody id="dens-body"></tbody>
+          </table>
+        </div>
+        <div class="card">
+          <h2>Recuentos del lote</h2>
+          <ul class="list rec-list" id="rec-list"></ul>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+<noscript><p class="msg msg-error">La recorrida necesita JavaScript activado en Chrome.</p></noscript>
+<script>window.CAMPO = {
+  backend: {"bundle": "/campo/lotes.enc", "kind": "archivo"},
+  api: "/campo/api/lotes", post: "/campo/api/recuentos",
+  sw: "/campo/sw.js", scope: "/campo/", version: "070632e99a1e",
+  syncTag: "recuentos"
+};</script>
+<script src="/rx/static/vendor/leaflet.js"></script>
+<script src="/rx/static/campo/campo_db.js"></script>
+<script src="/rx/static/campo/campo_backend.js"></script>
+<script src="/rx/static/campo/campo_sync.js"></script>
+<script src="/rx/static/campo/campo_map.js"></script>
+<script src="/rx/static/campo/campo_app.js"></script>
+</body>
+</html>

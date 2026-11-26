@@ -1,0 +1,834 @@
+// rx_app/web/static/campo/campo_app.js
+// Field walk on the tablet, made to work without signal: every lot's prescription is kept in the tablet,
+// the GPS (or a tap on the map) says which check or zone you stand in, you type the plants counted and a
+// comment. Counts are saved in the tablet first (CampoDB) and go to the PC by themselves as soon as the PC
+// answers (CampoSync: from this page while it is open, from the service worker's background sync when
+// Chrome sees signal again). Only IndexedDB is required: GPS, service worker, background sync, persistent
+// storage and downloads are optional and degrade with a message (shared-HTML rules in CLAUDE.md).
+(function () {
+  "use strict";
+  const CFG = window.CAMPO;
+  const DB = window.CampoDB;
+  const SYNC = window.CampoSync;
+  const BACKEND = window.CampoBackend.create(CFG.backend);   // the PC (tablet mode) or the cloud (Netlify)
+  const W = BACKEND.words;
+  // A count is done once the other side has it: sent to the PC/cloud, or shared as a file (archivo mode).
+  const isDone = (r) => (BACKEND.manual ? !!r.exportado_at : !!r.synced);
+  const $ = (id) => document.getElementById(id);
+  const GOOD_GPS_M = 15;
+  const STALE_GPS_MS = 120000;
+  const AUTO_SYNC_MS = 60000;   // while the app is open and something is waiting, try the PC this often
+  const PHOTO_MAX_PX = 1600, PHOTO_QUALITY = 0.8;
+  const M2_PER_HA = 10000;
+  // Same limits as the server (rx_app/campo/recuentos.py): a count saved here is never refused there.
+  const LIMITS = { surcos: [1, 10], metros: [0.5, 100], surco: [0.15, 1.2] };
+  const nf0 = new Intl.NumberFormat("es-AR", { maximumFractionDigits: 0 });
+  const nf1 = new Intl.NumberFormat("es-AR", { maximumFractionDigits: 1 });
+
+  const state = { lot: null, pos: null, posAt: 0, manualUnit: false, photo: null, watch: null, map: null, reach: null };
+
+  // ------------------------------------------------------------------ helpers --
+  function toast(text, kind) {
+    const el = $("toast");
+    el.textContent = text;
+    el.className = "msg campo-toast " + (kind === "error" ? "msg-error" : "msg-warning");
+    el.hidden = false;
+    clearTimeout(toast.t);
+    toast.t = setTimeout(() => (el.hidden = true), kind === "error" ? 8000 : 3500);
+  }
+
+  function uuid4() {
+    // crypto.randomUUID needs a secure context; getRandomValues works everywhere.
+    const b = crypto.getRandomValues(new Uint8Array(16));
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    const h = Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+    return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+  }
+
+  function localISO(d) {
+    const off = -d.getTimezoneOffset(), sign = off >= 0 ? "+" : "-", pad = (n) => String(Math.abs(n)).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:` +
+      `${pad(d.getSeconds())}${sign}${pad(Math.trunc(off / 60))}:${pad(off % 60)}`;
+  }
+
+  function when(iso) { return iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)} ${iso.slice(11, 16)}` : ""; }
+
+  function plantsPerHa(contadas, surcos, metros, surcoM) {
+    const area = surcos * metros * surcoM;
+    return area > 0 && contadas >= 0 ? contadas / area * M2_PER_HA : null;
+  }
+
+  function objectiveLabel(lot) { return lot.cultivo === "maiz" ? "de logro" : "del objetivo"; }
+
+  function kilo(v) { return Math.round(v / 1000) + "k"; }
+
+  function button(text, onClick, secondary) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = text;
+    if (secondary) b.className = "secondary";
+    b.addEventListener("click", onClick);
+    return b;
+  }
+
+  function lotView() { return !$("view-lote").hidden; }
+
+  // ------------------------------------------------------------- connection --
+  // "sin señal" = the tablet has no network at all; "PC fuera de alcance" = network, but the PC did not
+  // answer (no internet, PC off, or the app closed on the PC).
+  function setNet() {
+    const el = $("net");
+    let st = "", text = "con señal";
+    if (!navigator.onLine) { st = "offline"; text = "sin señal"; }
+    else if (state.reach === true) { st = "online"; text = W.ok; }
+    else if (state.reach === false) { st = "nopc"; text = W.away; }
+    el.dataset.state = st;
+    el.textContent = text;
+  }
+
+  function reached(ok) {
+    state.reach = ok;
+    setNet();
+  }
+
+  async function refreshPending() {
+    const all = await DB.all("recuentos");
+    const left = all.filter((r) => !isDone(r));
+    const rejected = left.filter((r) => r.error).length;
+    const el = $("pending");
+    el.dataset.n = left.length;
+    el.textContent = left.length ? `${left.length} sin enviar` + (rejected ? ` (${rejected} a revisar)` : "") : W.done;
+    return all;
+  }
+
+  // ------------------------------------------------------------------- lots --
+  // Every lot is kept in the tablet: with the PC in reach, new or re-imported lots are downloaded by
+  // themselves, so nothing has to be remembered before leaving for the field.
+  async function refreshLots() {
+    let list;
+    try {
+      list = await BACKEND.lots();
+    } catch (err) {
+      return backendFailed(err);
+    }
+    reached(true);
+    await DB.setPref("lista", list);
+    const have = new Map((await DB.all("lotes")).map((l) => [l.id, l.version]));
+    for (const l of list) {
+      if (have.get(l.id) === l.version) continue;
+      try {
+        await DB.put("lotes", await BACKEND.lot(l.id));
+      } catch (err) {
+        return backendFailed(err);
+      }
+    }
+    await DB.setPref("lotes_at", localISO(new Date()));
+    return true;
+  }
+
+  // Out of reach: say so and carry on with what the tablet has. Not allowed: pair (PC) or log in (cloud).
+  function backendFailed(err) {
+    if (err instanceof window.CampoBackend.NeedsAuth) askAuth(err.message);
+    else reached(false);
+    return false;
+  }
+
+  // PC: the tablet is not paired, go to the pairing page. Cloud: the session is over; never take the screen
+  // away in the middle of a lot, just offer to log in again (the counts keep being saved in the tablet).
+  function askAuth(message) {
+    if (BACKEND.kind === "pc") { location.href = CFG.scope + "vincular"; return; }
+    reached(false);
+    const btn = $("btn-relogin");
+    if (btn.hidden) toast(message || "Iniciá sesión para enviar los recuentos.", "error");
+    btn.hidden = false;
+    btn.dataset.message = message || "";
+  }
+
+  async function renderLots() {
+    const list = await DB.pref("lista", []);
+    const down = new Map((await DB.all("lotes")).map((l) => [l.id, l]));
+    const recs = await refreshPending();
+    const at = await DB.pref("lotes_at", null);
+    $("lotes-info").textContent = down.size
+      ? `${down.size} lotes en la tablet, listos para usar sin señal` + (at ? ` · actualizados ${when(at)}` : "") : "";
+    const lots = list.length ? list : [...down.values()].map((l) => ({ id: l.id, nombre: l.nombre, region: l.region,
+      cultivo: l.cultivo, material: l.material, n_unidades: l.unidades.length, n_contadas: 0 }));
+    const box = $("lotes");
+    if (!lots.length) {
+      box.innerHTML = `<p class="hint">Todavía no hay lotes en la tablet: abrí la recorrida con conexión a ${W.where} (se bajan solos).</p>`;
+      return;
+    }
+    const regions = [];
+    lots.forEach((l) => { if (!regions.includes(l.region)) regions.push(l.region); });
+    box.innerHTML = "";
+    regions.forEach((region) => {
+      const sec = document.createElement("section");
+      sec.className = "region";
+      sec.innerHTML = "<h2></h2><div class='lot-cards'></div>";
+      sec.querySelector("h2").textContent = region;
+      lots.filter((l) => l.region === region).forEach((l) => sec.querySelector(".lot-cards").appendChild(lotCard(l, down.get(l.id), recs)));
+      box.appendChild(sec);
+    });
+  }
+
+  function lotCard(l, downloaded, recs) {
+    const local = new Set(recs.filter((r) => r.lote_id === l.id).map((r) => r.unidad_id));
+    const counted = Math.max(l.n_contadas || 0, local.size);
+    const card = document.createElement("div");
+    card.className = "lot-card" + (downloaded ? " is-down" : "");
+    card.dataset.cultivo = l.cultivo;
+    card.innerHTML = `<div class="card-title"></div><div class="card-meta"></div>
+      <div class="card-meta"><span class="avance"></span></div><div class="bar"><i></i></div><div class="actions"></div>`;
+    card.querySelector(".card-title").textContent = l.nombre;
+    card.querySelector(".card-meta").textContent = `${l.material} · ${l.cultivo === "maiz" ? "maíz" : "soja"}` +
+      (downloaded ? "" : ` · falta bajarlo: abrí la recorrida con conexión a ${W.where}`);
+    card.querySelector(".avance").textContent = `${counted} de ${l.n_unidades} unidades con recuento`;
+    card.querySelector(".bar i").style.width = (l.n_unidades ? 100 * counted / l.n_unidades : 0) + "%";
+    if (downloaded) card.querySelector(".actions").appendChild(button("Abrir", () => { location.hash = "lote-" + l.id; }));
+    return card;
+  }
+
+  // -------------------------------------------------------------------- lot --
+  async function openLot(id) {
+    let lot = await DB.get("lotes", id);
+    if (!lot && await refreshLots()) lot = await DB.get("lotes", id);
+    if (!lot) {
+      toast(`Ese lote todavía no está en la tablet: abrí la recorrida con conexión a ${W.where}.`, "error");
+      location.hash = "";
+      return;
+    }
+    state.lot = lot;
+    state.manualUnit = false;
+    document.body.dataset.cultivo = lot.cultivo;
+    document.body.style.setProperty("--led", getComputedStyle(document.body).getPropertyValue(lot.cultivo === "maiz" ? "--led-maiz" : "--led-soja"));
+    $("view-lotes").hidden = true;
+    $("view-lote").hidden = false;
+    $("lote-nombre").textContent = lot.nombre;
+    $("lote-meta").textContent = `${lot.material} · ${lot.region} · Rx en ${lot.dens_unidad}`;
+    $("r-obj-label").textContent = objectiveLabel(lot);
+    fillUnits(lot);
+    await setFormDefaults(lot);
+    if (!state.map) state.map = window.CampoMap.create($("cmap"), { onUnitPick: pickUnit });
+    state.map.resize();
+    state.map.draw(lot, await countsByUnit(lot));
+    state.map.fit();
+    renderLegend(lot);
+    await renderRecs();
+    startGps();
+    if (state.pos) onPosition(state.pos);
+    else if (!state.manualUnit) showWhere(null);
+    compute();
+  }
+
+  function fillUnits(lot) {
+    const sel = $("f-unidad");
+    sel.innerHTML = '<option value="">Elegí la unidad…</option>';
+    const sorted = [...lot.unidades].sort((a, b) => (a.tipo === b.tipo ? a.densidad - b.densidad || a.nombre.localeCompare(b.nombre)
+      : a.tipo === "check" ? -1 : 1));
+    sorted.forEach((u) => {
+      const o = document.createElement("option");
+      o.value = u.id;
+      o.textContent = `${u.nombre} · ${u.tipo === "check" ? "check" : "ambiente"}`;
+      sel.appendChild(o);
+    });
+  }
+
+  function renderLegend(lot) {
+    const lg = window.CampoMap.legend(lot);
+    const box = $("legend");
+    box.innerHTML = "";
+    const row = (swatchClass, opacity, text) => {
+      const div = document.createElement("div");
+      div.className = "lg-row";
+      const sw = document.createElement("i");
+      sw.className = "sw " + swatchClass;
+      if (opacity != null) sw.style.opacity = opacity;
+      const span = document.createElement("span");
+      span.textContent = text;
+      div.append(sw, span);
+      box.appendChild(div);
+    };
+    lg.zones.forEach((z) => row("zone", z.opacity, `${z.nombre}: ${nf0.format(z.densidad)} ${lot.dens_unidad} · ${nf1.format(z.ha)} ha`));
+    if (lg.checks.length) row("hex", null, `Checks: ${lg.checks.map(kilo).join(" · ")} ${lot.dens_unidad} (punteado = núcleo seguro)`);
+    row("me", null, "Vos (el círculo es la precisión del GPS)");
+  }
+
+  async function setFormDefaults(lot) {
+    const surco = await DB.pref("surco-" + lot.id, lot.surco_m);
+    $("f-surco").value = surco;
+    sampleFor(lot, surco);
+    $("f-estadio").value = await DB.pref("estadio-" + lot.id, "");
+    clearCount();
+  }
+
+  // Maize: one row of 1/1000 ha (10 m2 / row spacing). Soy: 2 rows of 5 m. Re-done when the spacing changes.
+  function sampleFor(lot, surco) {
+    if (lot.cultivo === "maiz") {
+      $("f-surcos").value = 1;
+      $("f-metros").value = surco > 0 ? (Math.round(100 / surco) / 10).toFixed(1) : "";
+    } else {
+      $("f-surcos").value = lot.muestra.surcos;
+      $("f-metros").value = lot.muestra.metros;
+    }
+  }
+
+  function clearCount() {
+    ["f-contadas", "f-dobles", "f-fallas", "f-obs"].forEach((id) => ($(id).value = ""));
+    state.photo = null;
+    $("f-foto").value = "";
+    $("f-foto-prev").hidden = true;
+    $("form-error").hidden = true;
+  }
+
+  // Counts per unit: what the PC already had when the lot was downloaded (or what this tablet sent,
+  // whichever is more) plus what is still only in the tablet.
+  async function countsByUnit(lot) {
+    const recs = await DB.byLote(lot.id);
+    const synced = {}, pending = {};
+    recs.forEach((r) => { const b = r.synced ? synced : pending; b[r.unidad_id] = (b[r.unidad_id] || 0) + 1; });
+    const counts = {};
+    lot.unidades.forEach((u) => (counts[u.id] = Math.max(u.n || 0, synced[u.id] || 0) + (pending[u.id] || 0)));
+    return counts;
+  }
+
+  // One row per density of the Rx (checks first, then zones): units counted, n, mean and % of the target.
+  function densityRows(lot, recs, counts) {
+    const rows = new Map();
+    lot.unidades.forEach((u) => {
+      const key = u.tipo + "|" + u.densidad;
+      if (!rows.has(key)) rows.set(key, { tipo: u.tipo, densidad: u.densidad, units: 0, counted: 0, vals: [], name: u.nombre });
+      const row = rows.get(key);
+      row.units++;
+      if (counts[u.id]) row.counted++;
+    });
+    const byId = new Map(lot.unidades.map((u) => [u.id, u]));
+    recs.forEach((r) => {
+      const u = byId.get(r.unidad_id);
+      if (u) rows.get(u.tipo + "|" + u.densidad).vals.push(r.pl_ha);
+    });
+    return [...rows.values()].sort((a, b) => (a.tipo === b.tipo ? a.densidad - b.densidad : a.tipo === "check" ? -1 : 1));
+  }
+
+  function renderDensity(lot, recs, counts) {
+    const tbody = $("dens-body");
+    tbody.innerHTML = "";
+    $("dens-obj").textContent = lot.cultivo === "maiz" ? "Logro" : "% obj.";
+    densityRows(lot, recs, counts).forEach((row) => {
+      const tr = document.createElement("tr");
+      const mean = row.vals.length ? row.vals.reduce((a, b) => a + b, 0) / row.vals.length : null;
+      const label = row.tipo === "check" ? `Checks ${kilo(row.densidad)}` : (row.units === 1 ? row.name : `Ambientes ${kilo(row.densidad)}`);
+      const unitWord = row.tipo === "check" ? "hex." : "amb.";
+      [label, `${row.counted} de ${row.units} ${unitWord}`, String(row.vals.length), mean == null ? "—" : nf0.format(mean),
+        mean == null ? "—" : Math.round(100 * mean / row.densidad) + " %"].forEach((text, i) => {
+        const td = document.createElement("td");
+        td.textContent = text;
+        if (i === 0) td.className = "left";
+        tr.appendChild(td);
+      });
+      if (!row.vals.length) tr.className = "muted";
+      tbody.appendChild(tr);
+    });
+  }
+
+  async function renderRecs() {
+    const lot = state.lot;
+    const recs = (await DB.byLote(lot.id)).sort((a, b) => (a.tomado_at < b.tomado_at ? 1 : -1));
+    const counts = await countsByUnit(lot);
+    const done = lot.unidades.filter((u) => counts[u.id]).length;
+    $("lote-avance").textContent = `${done} de ${lot.unidades.length} unidades con recuento`;
+    $("lote-bar").style.width = (100 * done / lot.unidades.length) + "%";
+    state.map.paintCounts(lot, counts);
+    renderDensity(lot, recs, counts);
+    const ul = $("rec-list");
+    ul.innerHTML = recs.length ? "" : '<li class="hint">Todavía no hay recuentos en este lote.</li>';
+    recs.forEach((r) => {
+      const li = document.createElement("li");
+      const obj = r.densidad ? Math.round(100 * r.pl_ha / r.densidad) + " %" : "—";
+      li.innerHTML = "<div class='rec-main'><div><b></b> · <span class='v'></span></div><div class='rec-sub'></div><div class='rec-obs'></div></div><span class='st'></span>";
+      li.querySelector("b").textContent = r.unidad_nombre;
+      li.querySelector(".v").textContent = `${nf0.format(r.pl_ha)} pl/ha · ${obj}`;
+      li.querySelector(".rec-sub").textContent = `${when(r.tomado_at)} · ${r.contadas} pl en ${r.surcos}×${r.metros} m` +
+        (r.estadio ? " · " + r.estadio : "") + (r.has_foto ? " · foto" : "") + (r.lat == null ? " · sin GPS" : "") +
+        (r.error ? " · " + r.error : "");
+      const obs = li.querySelector(".rec-obs");
+      if (r.obs) obs.textContent = "“" + r.obs + "”";
+      else obs.remove();
+      const st = li.querySelector(".st");
+      const done = isDone(r);
+      st.textContent = done ? (BACKEND.manual ? "enviado" : "en " + W.where) : r.error ? "revisar" : "en la tablet";
+      st.className = "st " + (done ? "ok" : r.error ? "err" : "");
+      if (!done) li.appendChild(button("Borrar", () => removeRec(r), true));
+      ul.appendChild(li);
+    });
+  }
+
+  async function removeRec(r) {
+    if (!window.confirm(`¿Borrar el recuento de ${r.unidad_nombre} (${r.contadas} plantas)? No se puede deshacer.`)) return;
+    await DB.del("recuentos", r.uuid);
+    await DB.del("fotos", r.uuid);
+    await refreshPending();
+    await renderRecs();
+  }
+
+  // -------------------------------------------------------------------- GPS --
+  function startGps() {
+    if (state.watch !== null) return;
+    if (!("geolocation" in navigator) || !window.isSecureContext) {
+      setGps("Sin GPS: falta el ajuste de Chrome (ver la guía). Tocá el hexágono en el mapa o elegí la unidad.", "bad");
+      return;
+    }
+    try {
+      state.watch = navigator.geolocation.watchPosition(
+        (p) => onPosition({ lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy }),
+        (err) => {
+          setGps(err.code === 1 ? "GPS sin permiso: habilitalo para Chrome" : "Buscando señal GPS…", "bad");
+          if (err.code === 1 && !state.manualUnit) showWhere(null);
+        },
+        { enableHighAccuracy: true, maximumAge: 3000, timeout: 30000 });
+    } catch (err) {
+      setGps("GPS no disponible en este navegador", "bad");
+    }
+  }
+
+  function setGps(text, kind) {
+    const el = $("gps");
+    el.textContent = text;
+    el.dataset.state = kind || "";
+  }
+
+  function onPosition(pos) {
+    state.pos = pos;
+    state.posAt = Date.now();
+    setGps(`GPS ±${Math.round(pos.acc)} m`, pos.acc > GOOD_GPS_M ? "bad" : "");
+    if (!state.lot || !lotView()) return;
+    state.map.setMe(pos.lat, pos.lon, pos.acc);
+    if (!state.manualUnit) {
+      const hit = window.CampoMap.locate(state.lot, pos.lat, pos.lon);
+      $("f-unidad").value = hit.unidad ? hit.unidad.id : "";
+      showWhere(hit, pos);
+      compute();
+    }
+  }
+
+  // The box above the form: where the GPS puts you, or the unit you chose by hand.
+  function showWhere(hit, pos) {
+    const el = $("where");
+    el.innerHTML = "";
+    const text = (t) => el.appendChild(document.createTextNode(t));
+    const bold = (t) => { const b = document.createElement("b"); b.textContent = t; el.appendChild(b); };
+    if (state.manualUnit) {
+      const u = selectedUnit();
+      el.dataset.state = u ? "core" : "none";
+      text(u ? "Elegida a mano: " : "Elegí la unidad.");
+      if (u) { bold(u.nombre); text(` · ${u.tipo === "check" ? "check" : "ambiente"} de ${kilo(u.densidad)}`); }
+      if (state.pos) el.appendChild(button("Usar GPS", () => { state.manualUnit = false; onPosition(state.pos); }, true));
+      return;
+    }
+    if (!hit) {
+      el.dataset.state = "none";
+      text("Sin GPS todavía: tocá el hexágono en el mapa o elegí la unidad de la lista.");
+      return;
+    }
+    const acc = pos ? ` · GPS ±${Math.round(pos.acc)} m` : "";
+    if (!hit.unidad) {
+      el.dataset.state = "outside";
+      text("Fuera de las unidades de la Rx" + acc + ". Tocá la unidad en el mapa si corresponde.");
+      return;
+    }
+    const u = hit.unidad;
+    text("Estás en ");
+    bold(u.nombre);
+    let note = u.tipo === "check" ? ` · check de ${kilo(u.densidad)}` : ` · ambiente de ${kilo(u.densidad)}`;
+    el.dataset.state = "core";
+    if (u.tipo === "check" && hit.en_nucleo === false) {
+      el.dataset.state = "edge";
+      note += " · cerca del borde: entrá unos metros más";
+    } else if (u.tipo === "check") {
+      note += " · núcleo seguro";
+    }
+    if (pos && pos.acc > GOOD_GPS_M) { note += " · GPS impreciso"; el.dataset.state = "edge"; }
+    text(note + acc);
+  }
+
+  function pickUnit(u) {
+    state.manualUnit = true;
+    $("f-unidad").value = u.id;
+    showWhere();
+    compute();
+    $("f-contadas").focus();
+  }
+
+  // ------------------------------------------------------------------- form --
+  function selectedUnit() {
+    const id = Number($("f-unidad").value);
+    return state.lot && state.lot.unidades.find((u) => u.id === id);
+  }
+
+  function compute() {
+    const lot = state.lot;
+    if (!lot) return;
+    const u = selectedUnit();
+    $("f-unidad-info").textContent = u ? `Objetivo de la Rx: ${nf0.format(u.densidad)} ${lot.dens_unidad}` : "";
+    const pl = plantsPerHa(Number($("f-contadas").value), Number($("f-surcos").value), Number($("f-metros").value),
+      Number($("f-surco").value));
+    const typed = $("f-contadas").value !== "";
+    $("r-plha").textContent = typed && pl != null ? nf0.format(pl) : "—";
+    $("r-obj").textContent = typed && pl != null && u ? Math.round(100 * pl / u.densidad) + " %" : "—";
+  }
+
+  async function onPhoto(ev) {
+    const file = ev.target.files && ev.target.files[0];
+    if (!file) return;
+    try {
+      state.photo = await compress(file);
+      const prev = $("f-foto-prev");
+      prev.src = URL.createObjectURL(state.photo);
+      prev.hidden = false;
+    } catch (err) {
+      state.photo = null;
+      toast("No se pudo leer la foto: " + err.message, "error");
+    }
+  }
+
+  function compress(file) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      const url = URL.createObjectURL(file);
+      img.onload = () => {
+        const k = Math.min(1, PHOTO_MAX_PX / Math.max(img.naturalWidth, img.naturalHeight));
+        const c = document.createElement("canvas");
+        c.width = Math.round(img.naturalWidth * k);
+        c.height = Math.round(img.naturalHeight * k);
+        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        c.toBlob((b) => (b ? resolve(b) : reject(new Error("formato no soportado"))), "image/jpeg", PHOTO_QUALITY);
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("formato no soportado")); };
+      img.src = url;
+    });
+  }
+
+  function formError(text) {
+    const el = $("form-error");
+    el.textContent = text;
+    el.hidden = false;
+  }
+
+  function inRange(v, [lo, hi]) { return Number.isFinite(v) && v >= lo && v <= hi; }
+
+  async function save(ev) {
+    ev.preventDefault();
+    const lot = state.lot, u = selectedUnit();
+    const contadas = $("f-contadas").value, surcos = Number($("f-surcos").value), metros = Number($("f-metros").value);
+    const surco = Number($("f-surco").value);
+    if (!u) return formError("Elegí la unidad donde contaste (tocala en el mapa o en la lista).");
+    if (contadas === "" || !Number.isInteger(Number(contadas)) || Number(contadas) < 0) return formError("Cargá las plantas contadas (número entero).");
+    if (!Number.isInteger(surcos) || !inRange(surcos, LIMITS.surcos)) return formError("Surcos: entre 1 y 10.");
+    if (!inRange(metros, LIMITS.metros)) return formError("Metros: entre 0,5 y 100.");
+    if (!inRange(surco, LIMITS.surco)) return formError("Distancia entre surcos: entre 0,15 y 1,2 m.");
+    // A fix older than this is not where the count was taken (the GPS may have stopped updating).
+    const pos = state.pos && Date.now() - state.posAt < STALE_GPS_MS ? state.pos : null;
+    const hit = pos ? window.CampoMap.locate(lot, pos.lat, pos.lon) : { unidad: null, en_nucleo: null };
+    const inUnit = !!hit.unidad && hit.unidad.id === u.id;
+    const rec = {
+      uuid: uuid4(), lote_id: lot.id, unidad_id: u.id, momento: "implantacion", estadio: $("f-estadio").value || null,
+      surcos, metros, surco_m: surco, contadas: Number(contadas),
+      dobles: $("f-dobles").value === "" ? null : Number($("f-dobles").value),
+      fallas: $("f-fallas").value === "" ? null : Number($("f-fallas").value),
+      lat: pos ? pos.lat : null, lon: pos ? pos.lon : null, precision_m: pos ? Math.round(pos.acc * 10) / 10 : null,
+      unidad_auto: !state.manualUnit && inUnit, en_nucleo: inUnit ? hit.en_nucleo : null,
+      obs: $("f-obs").value.trim() || null, tomado_at: localISO(new Date()),
+      // local only
+      pl_ha: plantsPerHa(Number(contadas), surcos, metros, surco), unidad_nombre: u.nombre, densidad: u.densidad,
+      has_foto: !!state.photo, synced: false, error: null,
+    };
+    try {
+      await DB.put("recuentos", rec);
+      if (state.photo) await DB.put("fotos", { uuid: rec.uuid, blob: state.photo });
+      await DB.setPref("surco-" + lot.id, surco);
+      await DB.setPref("estadio-" + lot.id, rec.estadio || "");
+    } catch (err) {
+      return formError("No se pudo guardar en la tablet: " + err.message);
+    }
+    const n = (await DB.byLote(lot.id)).filter((r) => r.unidad_id === u.id).length;
+    toast(`Guardado en la tablet: ${u.nombre}, repetición ${n} · ${nf0.format(rec.pl_ha)} pl/ha`);
+    clearCount();
+    state.manualUnit = false;
+    await refreshPending();
+    await renderRecs();
+    if (state.pos) onPosition(state.pos);
+    else showWhere(null);
+    askBackgroundSync();
+    autoSync();
+  }
+
+  // ------------------------------------------------------------------- sync --
+  async function syncNow(quiet) {
+    if (!navigator.onLine) {
+      setNet();
+      if (!quiet) toast(`Sin señal: los recuentos quedan en la tablet y se envían solos cuando haya conexión con ${W.where}.`);
+      return;
+    }
+    const btn = $("btn-sync");
+    if (!quiet) btn.disabled = true;
+    let result;
+    try {
+      result = await SYNC.run(BACKEND, { retryRejected: !quiet });
+    } finally {
+      btn.disabled = false;
+    }
+    if (result.stop === "unreachable") reached(false);
+    else if (result.sent || result.bad) reached(true);
+    await afterSync(result, quiet);
+  }
+
+  async function afterSync(r, quiet) {
+    await refreshPending();
+    if (state.lot && lotView()) await renderRecs();
+    else if (!$("view-lotes").hidden) await renderLots();
+    if (r.stop === "unpaired") {
+      if (BACKEND.kind === "pc") toast("La tablet no está vinculada: abrí la recorrida con conexión a la PC y cargá el código.", "error");
+      else askAuth(r.message);
+    } else if (r.bad) toast(`${r.sent} enviados, ${r.bad} con problemas: revisalos en la lista del lote.`, "error");
+    else if (r.sent) toast(`${r.sent} recuento${r.sent === 1 ? "" : "s"} enviado${r.sent === 1 ? "" : "s"} a ${W.where}.`);
+    else if (!quiet) toast(r.stop === "unreachable"
+      ? `Sin conexión con ${W.where}: los recuentos quedan en la tablet y se envían solos cuando haya conexión.`
+      : "No hay recuentos pendientes.");
+  }
+
+  // ------------------------------------------------------------------ login (cloud) --
+  // Only the cloud version asks for a user: the session stays in the tablet, so in the field (without
+  // signal) the app opens straight away; the access token is renewed by itself when there is signal.
+  function showLogin(message) {
+    $("view-lote").hidden = true;
+    $("view-lotes").hidden = true;
+    $("view-login").hidden = false;
+    const err = $("login-error");
+    err.textContent = message || "";
+    err.hidden = !message;
+    // With lots already in the tablet you can go back and keep counting; they are sent after logging in.
+    DB.all("lotes").then((lots) => { $("btn-login-back").hidden = !lots.length; }).catch(() => {});
+    $("login-email").focus();
+  }
+
+  function leaveLogin() {
+    $("view-login").hidden = true;
+    route();
+  }
+
+  async function doLogin(ev) {
+    ev.preventDefault();
+    const btn = $("btn-login"), err = $("login-error");
+    btn.disabled = true;
+    err.hidden = true;
+    try {
+      if (BACKEND.kind === "archivo") await BACKEND.login($("login-pass").value);
+      else await BACKEND.login($("login-email").value.trim(), $("login-pass").value);
+      $("login-pass").value = "";
+      $("view-login").hidden = true;
+      $("btn-relogin").hidden = true;
+      await showUser();
+      route();
+      await connect();
+    } catch (e) {
+      err.textContent = e instanceof window.CampoBackend.Unreachable
+        ? "Sin conexión: para entrar la primera vez hace falta señal." : e.message;
+      err.hidden = false;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function showUser() {
+    const who = await BACKEND.user();
+    $("who").textContent = who || "";
+    $("btn-logout").hidden = !who;
+  }
+
+  async function logout() {
+    const left = (await DB.all("recuentos")).filter((r) => !isDone(r)).length;
+    const warn = left ? `\n\nHay ${left} recuento(s) sin enviar: quedan en la tablet y se envían cuando vuelvas a entrar.` : "";
+    if (!window.confirm("¿Cerrar la sesión en esta tablet?" + warn)) return;
+    await BACKEND.logout();
+    await showUser();
+    showLogin();
+  }
+
+  function autoSync() {
+    if (BACKEND.manual) return;   // archivo mode: the user shares the file when it suits them
+    if (document.visibilityState !== "visible") return;
+    syncNow(true).catch(() => {});
+  }
+
+  // Chrome wakes the service worker when there is signal again, even with the app closed.
+  function askBackgroundSync() {
+    if (BACKEND.manual) return;
+    if (!("serviceWorker" in navigator) || !window.isSecureContext) return;
+    navigator.serviceWorker.ready.then((reg) => reg.sync && reg.sync.register(CFG.syncTag)).catch(() => {});
+  }
+
+  async function syncAll() {
+    await syncNow(false);
+    if (await refreshLots() && !lotView()) await renderLots();
+  }
+
+  // ------------------------------------------------------------ archivo mode --
+  // The login asks only for the recorrida code that opens the encrypted lots.
+  function setupCodeLogin() {
+    $("login-email").closest(".field").hidden = true;
+    $("login-email").required = false;
+    const pass = $("login-pass");
+    pass.type = "text";
+    pass.autocomplete = "off";
+    pass.placeholder = "XXXX-XXXX-XXXX";
+    pass.style.textTransform = "uppercase";
+    document.querySelector("label[for=login-pass]").textContent = "Clave de la recorrida";
+    $("login-hint").textContent = "Cargá una sola vez, con señal, la clave de 12 letras y números que te pasaron. " +
+      "Después la app funciona sin señal.";
+  }
+
+  function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(String(fr.result).split(",")[1] || "");
+      fr.onerror = () => reject(fr.error);
+      fr.readAsDataURL(blob);
+    });
+  }
+
+  // Counts not shared yet (or all of them again when there is nothing new) as one file, photos included,
+  // through Android's share sheet (WhatsApp, Gmail, Drive...) or as a download. The PC imports it with
+  // importar_recuentos.bat; importing the same count twice does nothing.
+  async function exportToPc() {
+    const all = await DB.all("recuentos");
+    let recs = all.filter((r) => !r.exportado_at);
+    const again = !recs.length;
+    if (again) recs = all;
+    if (!recs.length) { toast("Todavía no hay recuentos para enviar."); return; }
+    const out = [];
+    for (const r of recs) {
+      const row = {};
+      SYNC.SEND_FIELDS.forEach((k) => (row[k] = r[k] === undefined ? null : r[k]));
+      const foto = await DB.get("fotos", r.uuid);
+      if (foto) row.foto_b64 = await blobToBase64(foto.blob);
+      out.push(row);
+    }
+    const stamp = localISO(new Date()).slice(0, 16).replace("T", "_").replace(":", "");
+    // .txt: Android's share sheet does not take .json files; the content is JSON all the same.
+    const file = new File([JSON.stringify({ tipo: "recorrida_semilla_plantada", version: 1, exportado: localISO(new Date()),
+      recuentos: out })], `recuentos_recorrida_${stamp}.txt`, { type: "text/plain" });
+    let shared = false;
+    try {
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: "Recuentos de la recorrida" });
+        shared = true;
+      }
+    } catch (err) {
+      if (err && err.name === "AbortError") { toast("No se envió nada."); return; }
+    }
+    if (!shared) {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(file);
+      a.download = file.name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }
+    const now = localISO(new Date());
+    for (const r of recs) {
+      r.exportado_at = r.exportado_at || now;
+      await DB.put("recuentos", r);
+    }
+    await refreshPending();
+    if (state.lot && lotView()) await renderRecs();
+    toast(shared ? `${recs.length} recuento(s) listos: elegí WhatsApp o Gmail y mandátelos a vos mismo.`
+      : `Archivo ${file.name} guardado en Descargas: mandátelo a la PC por WhatsApp o mail.` +
+        (again ? " (No había nuevos: van todos de nuevo, la PC no los duplica.)" : ""));
+  }
+
+  async function backup() {
+    const recs = await DB.all("recuentos");
+    const blob = new Blob([JSON.stringify({ exportado: localISO(new Date()), recuentos: recs }, null, 1)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `recorrida_${localISO(new Date()).slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    toast(`Respaldo con ${recs.length} recuentos guardado en Descargas (las fotos quedan en la tablet).`);
+  }
+
+  // ----------------------------------------------------------------- routing --
+  function route() {
+    if (!$("view-login").hidden) return;   // the cloud version first needs a user
+    const m = /^#lote-(\d+)$/.exec(location.hash);
+    if (m) { openLot(Number(m[1])).catch((err) => toast("No se pudo abrir el lote: " + err.message, "error")); return; }
+    $("view-lote").hidden = true;
+    $("view-lotes").hidden = false;
+    document.body.dataset.cultivo = "";
+    renderLots().catch((err) => toast("No se pudo leer la lista: " + err.message, "error"));
+  }
+
+  // With the PC or the cloud in reach: bring new lots, then send what is waiting.
+  async function connect() {
+    if (!$("view-login").hidden) return;
+    if (await refreshLots() && !lotView()) await renderLots();
+    autoSync();
+  }
+
+  function init() {
+    document.querySelectorAll("[data-nav=lotes]").forEach((el) => el.addEventListener("click", (e) => {
+      e.preventDefault();
+      location.hash = "";
+    }));
+    if (BACKEND.manual) {
+      $("btn-sync").textContent = "Enviar a la PC";
+      $("btn-sync").addEventListener("click", () => exportToPc().catch((err) => toast(err.message, "error")));
+      setupCodeLogin();
+    } else {
+      $("btn-sync").addEventListener("click", () => syncAll().catch((err) => toast(err.message, "error")));
+    }
+    $("btn-backup").addEventListener("click", () => backup().catch((err) => toast(err.message, "error")));
+    $("btn-center").addEventListener("click", () => state.map && state.map.center());
+    $("btn-fit").addEventListener("click", () => state.map && state.map.fit());
+    $("form").addEventListener("submit", (e) => save(e).catch((err) => formError(err.message)));
+    $("form").addEventListener("input", compute);
+    $("f-unidad").addEventListener("change", () => {
+      state.manualUnit = true;
+      showWhere();
+      compute();
+    });
+    $("f-surco").addEventListener("change", () => state.lot && sampleFor(state.lot, Number($("f-surco").value)));
+    $("f-foto").addEventListener("change", onPhoto);
+    window.addEventListener("online", () => { setNet(); connect().catch(() => {}); });
+    window.addEventListener("offline", () => { state.reach = null; setNet(); });
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") connect().catch(() => {}); });
+    window.addEventListener("hashchange", route);
+    setInterval(() => {
+      SYNC.pending(false).then((left) => { if (left.length && navigator.onLine) autoSync(); }).catch(() => {});
+    }, AUTO_SYNC_MS);
+    setNet();
+    DB.persist().catch(() => {});
+    if ("serviceWorker" in navigator && window.isSecureContext) {
+      navigator.serviceWorker.addEventListener("message", (e) => {
+        if (e.data && e.data.type === "sync" && e.data.result) afterSync(e.data.result, true).catch(() => {});
+      });
+      navigator.serviceWorker.register(CFG.sw, { scope: CFG.scope }).catch(() =>
+        toast("Sin modo sin señal en este navegador: no cierres Chrome durante la recorrida.", "error"));
+    }
+    $("login-form").addEventListener("submit", (e) => doLogin(e).catch((err) => toast(err.message, "error")));
+    $("btn-logout").addEventListener("click", () => logout().catch((err) => toast(err.message, "error")));
+    $("btn-relogin").addEventListener("click", () => showLogin($("btn-relogin").dataset.message));
+    $("btn-login-back").addEventListener("click", leaveLogin);
+    refreshPending().then((all) => { if (all.some((r) => !isDone(r))) askBackgroundSync(); }).catch(() => {});
+    BACKEND.needsLogin().then(async (needs) => {
+      await showUser();
+      if (needs) { showLogin(); return; }
+      route();
+      await connect();
+    }).catch((err) => toast("La recorrida no pudo arrancar: " + err.message, "error"));
+  }
+
+  try { init(); } catch (err) { toast("La recorrida no pudo arrancar: " + err.message, "error"); }
+})();

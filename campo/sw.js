@@ -1,0 +1,81 @@
+// rx_app/web/templates/campo/sw.js (rendered by Flask so the version and URLs come from the server)
+// 1. Keeps the field app working without signal: the page and its assets come from the cache; the lots
+//    and the counts live in IndexedDB (campo_db.js).
+// 2. Background sync: when Chrome sees signal again it wakes this worker, which sends the pending counts
+//    to the PC even if the app is closed (campo_sync.js, shared with the page).
+"use strict";
+const VERSION = "070632e99a1e";
+const CACHE = "campo-" + VERSION;
+const APP_URL = "/campo/";
+const ASSETS = ["/rx/static/rx.css", "/rx/static/vendor/leaflet.css", "/rx/static/vendor/leaflet.js", "/rx/static/campo/campo_db.js", "/rx/static/campo/campo_backend.js", "/rx/static/campo/campo_sync.js", "/rx/static/campo/campo_map.js", "/rx/static/campo/campo_app.js", "/rx/static/campo/campo.css", "/rx/static/logo_stine_agronomia.png", "/rx/static/fonts/Raleway-Regular.woff2", "/rx/static/fonts/Raleway-SemiBold.woff2", "/rx/static/fonts/Raleway-Bold.woff2"];
+const BACKEND_CFG = {"bundle": "/campo/lotes.enc", "kind": "archivo"};
+const SYNC_TAG = "recuentos";
+const NETWORK_WAIT_MS = 4000;   // weak signal in the field: do not hang, fall back to the cache
+
+try {
+  importScripts("/rx/static/campo/campo_db.js", "/rx/static/campo/campo_backend.js", "/rx/static/campo/campo_sync.js");
+} catch (err) {
+  // Without them only background sync is lost: the offline app and the page's own sync still work.
+}
+
+self.addEventListener("install", (event) => {
+  event.waitUntil(caches.open(CACHE).then((c) => c.addAll([APP_URL, ...ASSETS])).then(() => self.skipWaiting()));
+});
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil(caches.keys()
+    .then((keys) => Promise.all(keys.filter((k) => k.startsWith("campo-") && k !== CACHE).map((k) => caches.delete(k))))
+    .then(() => self.clients.claim()));
+});
+
+function withTimeout(promise, ms) {
+  return Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), ms))]);
+}
+
+// Network first (fresh data and new versions when the PC answers), cache when it does not.
+async function networkFirst(request, cacheKey) {
+  const cache = await caches.open(CACHE);
+  try {
+    const response = await withTimeout(fetch(request), NETWORK_WAIT_MS);
+    if (response.ok) await cache.put(cacheKey || request, response.clone());
+    return response;
+  } catch (err) {
+    const cached = await cache.match(cacheKey || request, { ignoreSearch: true });
+    if (cached) return cached;
+    throw err;
+  }
+}
+
+async function cacheFirst(request) {
+  const cached = await caches.match(request, { ignoreSearch: true });
+  return cached || fetch(request);
+}
+
+self.addEventListener("fetch", (event) => {
+  const req = event.request;
+  if (req.method !== "GET") return;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;   // map tiles: online only
+  // The API is never answered from the cache: the page keeps the lots in IndexedDB itself and needs a
+  // failed request to know the PC is out of reach.
+  if (req.mode === "navigate" && url.pathname === APP_URL) {
+    event.respondWith(networkFirst(req, APP_URL));
+  } else if (ASSETS.includes(url.pathname)) {
+    event.respondWith(cacheFirst(req));
+  }
+});
+
+function tellPages(result) {
+  return self.clients.matchAll({ includeUncontrolled: true })
+    .then((pages) => pages.forEach((p) => p.postMessage({ type: "sync", result })));
+}
+
+self.addEventListener("sync", (event) => {
+  if (event.tag !== SYNC_TAG || !self.CampoSync || !self.CampoBackend) return;
+  const backend = self.CampoBackend.create(BACKEND_CFG);
+  if (backend.manual) return;   // archivo mode: counts leave as a file the user shares
+  event.waitUntil(self.CampoSync.run(backend).then((result) => tellPages(result).then(() => {
+    // Rejecting makes Chrome try again later (with back-off) while the PC is out of reach.
+    if (result.stop === "unreachable" && result.left) throw new Error("Todavía sin conexión");
+  })));
+});
