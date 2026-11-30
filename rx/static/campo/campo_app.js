@@ -247,8 +247,34 @@
       (downloaded ? "" : ` · falta bajarlo: abrí la recorrida con conexión a ${W.where}`);
     card.querySelector(".avance").textContent = `${counted} de ${l.n_unidades} unidades con recuento`;
     card.querySelector(".bar i").style.width = (l.n_unidades ? 100 * counted / l.n_unidades : 0) + "%";
-    if (downloaded) card.querySelector(".actions").appendChild(button("Abrir", () => { location.hash = "lote-" + l.id; }));
+    if (downloaded) {
+      card.querySelector(".actions").appendChild(button("Abrir", () => { location.hash = "lote-" + l.id; }));
+      addRouteLinks(card.querySelector(".actions"), downloaded);
+    }
     return card;
+  }
+
+  // Google Maps from where you are to a point inside the lot, and the same link to send by WhatsApp.
+  function routeUrl(lot) {
+    const p = window.CampoMap.place(lot);
+    return p && `https://www.google.com/maps/dir/?api=1&destination=${p.lat.toFixed(6)},${p.lon.toFixed(6)}`;
+  }
+
+  function linkButton(text, href) {
+    const a = document.createElement("a");
+    a.className = "button secondary";
+    a.textContent = text;
+    a.href = href;
+    a.target = "_blank";
+    a.rel = "noopener";
+    return a;
+  }
+
+  function addRouteLinks(box, lot) {
+    const route = routeUrl(lot);
+    if (!route) return;
+    box.appendChild(linkButton("Cómo llegar", route));
+    box.appendChild(linkButton("Compartir por WhatsApp", "https://wa.me/?text=" + encodeURIComponent(`Lote ${lot.nombre}: ${route}`)));
   }
 
   // -------------------------------------------------------------------- lot --
@@ -268,8 +294,11 @@
     document.body.style.setProperty("--led", getComputedStyle(document.body).getPropertyValue(lot.cultivo === "maiz" ? "--led-maiz" : "--led-soja"));
     $("view-lotes").hidden = true;
     $("view-lote").hidden = false;
+    window.scrollTo(0, 0);   // opened from far down the list: start at the map, not half way down the card
     $("lote-nombre").textContent = lot.nombre;
     $("lote-meta").textContent = `${lot.material} · ${lot.region} · Rx en ${lot.dens_unidad}`;
+    $("lote-llegar").replaceChildren();
+    addRouteLinks($("lote-llegar"), lot);
     $("r-obj-label").textContent = objectiveLabel(lot);
     fillUnits(lot);
     await setFormDefaults(lot);

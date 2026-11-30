@@ -41,6 +41,80 @@
     return false;
   }
 
+  // ---- where to drive to: a point inside the lot ------------------------------------------------------
+  function ringArea(ring) {
+    let a = 0;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) a += ring[j][0] * ring[i][1] - ring[i][0] * ring[j][1];
+    return a / 2;
+  }
+  function ringCentroid(ring) {
+    const a = ringArea(ring);
+    if (!a) return null;
+    let x = 0, y = 0;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const f = ring[j][0] * ring[i][1] - ring[i][0] * ring[j][1];
+      x += (ring[j][0] + ring[i][0]) * f;
+      y += (ring[j][1] + ring[i][1]) * f;
+    }
+    return [x / (6 * a), y / (6 * a)];
+  }
+  function polygonsOf(geom) {
+    if (!geom) return [];
+    if (geom.type === "Polygon") return [geom.coordinates];
+    if (geom.type === "MultiPolygon") return geom.coordinates;
+    if (geom.type === "GeometryCollection") return geom.geometries.flatMap(polygonsOf);
+    return [];
+  }
+  // The middle of the widest stretch of the polygon along a parallel (frac of the way up its extent):
+  // inside, also when an L- or U-shaped lot or a lagoon leaves its centroid outside or on an edge.
+  function widestMiddle(rings, frac) {
+    const lats = rings[0].map((p) => p[1]);
+    const lo = Math.min(...lats), hi = Math.max(...lats);
+    const lat = lo + (hi - lo) * frac;
+    const xs = [];
+    rings.forEach((ring) => ring.forEach((p, i) => {
+      const q = ring[(i + 1) % ring.length];
+      if ((p[1] > lat) !== (q[1] > lat)) xs.push(p[0] + (lat - p[1]) * (q[0] - p[0]) / (q[1] - p[1]));
+    }));
+    xs.sort((a, b) => a - b);
+    let best = null;
+    for (let i = 0; i + 1 < xs.length; i += 2) if (!best || xs[i + 1] - xs[i] > best[1] - best[0]) best = [xs[i], xs[i + 1]];
+    return best && [(best[0] + best[1]) / 2, lat];
+  }
+  // Metres from a point to the nearest edge of the polygon (holes included), flat-earth: fine for a lot.
+  function edgeMetres(pt, rings) {
+    const kx = EARTH_M / 360 * Math.cos(pt[1] * Math.PI / 180), ky = EARTH_M / 360;
+    let best = Infinity;
+    rings.forEach((ring) => ring.forEach((a, i) => {
+      const b = ring[(i + 1) % ring.length];
+      const ax = (a[0] - pt[0]) * kx, ay = (a[1] - pt[1]) * ky, bx = (b[0] - pt[0]) * kx, by = (b[1] - pt[1]) * ky;
+      const dx = bx - ax, dy = by - ay, len = dx * dx + dy * dy;
+      const t = len ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len)) : 0;
+      best = Math.min(best, Math.hypot(ax + t * dx, ay + t * dy));
+    }));
+    return best;
+  }
+  const PLACE_MARGIN_M = 30;   // the centroid is kept unless it sits on (or by) an edge or a hole
+  const PLACE_LINES = [0.5, 0.35, 0.65, 0.2, 0.8, 0.27, 0.73];   // parallels tried when it does
+
+  // The point to send people to: the centroid of the lot when it is well inside, else the candidate farthest
+  // from any edge. The lot outline, or its units when it came without one; its largest polygon.
+  function place(lot) {
+    let polys = polygonsOf(lot.contorno);
+    if (!polys.length) polys = lot.unidades.flatMap((u) => polygonsOf(u.geom));
+    if (!polys.length) return null;
+    const rings = polys.reduce((a, b) => (Math.abs(ringArea(b[0])) > Math.abs(ringArea(a[0])) ? b : a));
+    const c = ringCentroid(rings[0]);
+    if (c && inPolygon(c[0], c[1], rings) && edgeMetres(c, rings) >= PLACE_MARGIN_M) return { lat: c[1], lon: c[0] };
+    let best = null, bestM = -1;
+    [c, ...PLACE_LINES.map((f) => widestMiddle(rings, f))].forEach((p) => {
+      if (!p || !inPolygon(p[0], p[1], rings)) return;
+      const m = edgeMetres(p, rings);
+      if (m > bestM) { best = p; bestM = m; }
+    });
+    return best && { lat: best[1], lon: best[0] };
+  }
+
   // Which unit a position falls in: checks first (they sit inside the zones), then zones.
   function locate(lot, lat, lon) {
     const check = lot.unidades.find((u) => u.tipo === "check" && contains(u.geom, lat, lon));
@@ -228,5 +302,5 @@
     };
   }
 
-  window.CampoMap = { create, locate, contains, legend };
+  window.CampoMap = { create, locate, contains, legend, place };
 })();

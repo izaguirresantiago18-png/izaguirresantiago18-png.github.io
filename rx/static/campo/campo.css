@@ -1,7 +1,7 @@
 /* rx_app/web/static/campo/campo.css — field app on the tablet. Same dark LED theme as rx.css; bigger touch
    targets (gloves, sun) and a map + panel layout that stacks in portrait. */
 body.campo { font-size: 16px; }
-.campo-bar { gap: 12px; padding: 8px 16px; position: sticky; top: 0; z-index: 1000; background: var(--fondo); }
+.campo-bar { gap: 12px; padding: 8px 16px; position: sticky; top: 0; z-index: 1100; background: var(--fondo); }   /* above Leaflet's controls (1000) */
 .campo-bar .brand { font-size: 22px; }
 .campo-bar button { font-size: 18px; padding: 8px 14px; }
 .net { margin-left: auto; font-size: 13px; padding: 4px 10px; border: 1px solid var(--linea); color: var(--tinta-suave); white-space: nowrap; }
@@ -45,7 +45,10 @@ body.campo { font-size: 16px; }
 /* each pane has its own SVG: let taps through the empty parts so the hexagons under them stay tappable */
 #cmap .leaflet-zones-pane > svg, #cmap .leaflet-checks-pane > svg, #cmap .leaflet-me-pane > svg { pointer-events: none; }
 .map-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
-.map-tools button { font-size: 16px; padding: 6px 12px; }
+.map-tools button, .map-tools .button { font-size: 16px; padding: 6px 12px; }
+.llegar { display: inline-flex; gap: 8px; flex-wrap: wrap; }
+.lot-card .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.lot-card .actions .button { font-size: 16px; padding: 6px 12px; }
 .gps { font-size: 13px; color: var(--tinta-suave); }
 .gps[data-state="bad"] { color: var(--coral); }
 .where { padding: 12px 14px; margin-bottom: 10px; border: 1px solid var(--linea); font-size: 15px; }
