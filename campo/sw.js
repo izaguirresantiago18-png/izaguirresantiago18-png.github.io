@@ -4,7 +4,7 @@
 // 2. Background sync: when Chrome sees signal again it wakes this worker, which sends the pending counts
 //    to the PC even if the app is closed (campo_sync.js, shared with the page).
 "use strict";
-const VERSION = "c841eeace171";
+const VERSION = "e4eac55d931e";
 const CACHE = "campo-" + VERSION;
 const APP_URL = "/campo/";
 const ASSETS = ["/rx/static/rx.css", "/rx/static/vendor/leaflet.css", "/rx/static/vendor/leaflet.js", "/rx/static/campo/campo_db.js", "/rx/static/campo/campo_backend.js", "/rx/static/campo/campo_sync.js", "/rx/static/campo/campo_map.js", "/rx/static/campo/campo_app.js", "/rx/static/campo/campo.css", "/rx/static/logo_stine_agronomia.png", "/rx/static/fonts/Raleway-Regular.woff2", "/rx/static/fonts/Raleway-SemiBold.woff2", "/rx/static/fonts/Raleway-Bold.woff2"];
@@ -18,8 +18,23 @@ try {
   // Without them only background sync is lost: the offline app and the page's own sync still work.
 }
 
+// Each file is fetched past the browser cache and the CDN (?v= makes a URL of its own for this version):
+// a plain addAll could keep a copy from before the publish for good (30/11: new page, old code).
+async function fresh(url) {
+  const res = await fetch(url + (url.includes("?") ? "&" : "?") + "v=" + VERSION, { cache: "reload" });
+  if (!res.ok) throw new Error(url + ": " + res.status);
+  return res;
+}
+
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll([APP_URL, ...ASSETS])).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE)
+    .then((c) => Promise.all([APP_URL, ...ASSETS].map((url) => fresh(url).then((res) => c.put(url, res)))))
+    .then(() => self.skipWaiting()));
+});
+
+// The page asks which version handed it its code (app.html reloads once when they differ).
+self.addEventListener("message", (event) => {
+  if (event.data && event.data.type === "version" && event.ports[0]) event.ports[0].postMessage(VERSION);
 });
 
 self.addEventListener("activate", (event) => {
@@ -36,7 +51,10 @@ function withTimeout(promise, ms) {
 async function networkFirst(request, cacheKey) {
   const cache = await caches.open(CACHE);
   try {
-    const response = await withTimeout(fetch(request), NETWORK_WAIT_MS);
+    // no-cache: ask the server every time, never a page the browser kept from before a publish
+    const response = await withTimeout(fetch(cacheKey || request, { cache: "no-cache" }), NETWORK_WAIT_MS);
+    // An unpaired tablet is sent to /campo/vincular: a navigation cannot take a followed redirect.
+    if (response.redirected) return Response.redirect(response.url, 302);
     if (response.ok) await cache.put(cacheKey || request, response.clone());
     return response;
   } catch (err) {
@@ -46,8 +64,9 @@ async function networkFirst(request, cacheKey) {
   }
 }
 
+// Only this version's cache: caches.match would also search an older version's while it still exists.
 async function cacheFirst(request) {
-  const cached = await caches.match(request, { ignoreSearch: true });
+  const cached = await (await caches.open(CACHE)).match(request, { ignoreSearch: true });
   return cached || fetch(request);
 }
 

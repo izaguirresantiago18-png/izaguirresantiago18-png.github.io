@@ -9,6 +9,49 @@
 <meta name="theme-color" content="#000000">
 <title>Recorrida · Semilla Plantada</title>
 <script>try { var tema = localStorage.getItem("campo-tema"); if (tema) document.documentElement.dataset.tema = tema; } catch (e) {}</script>
+<script>
+// Page and code must be the same version. A worker from before a publish can hand this page its old code
+// (30/11: the theme button showed, the map colours did nothing): ask the worker which version it is and, if
+// it is another one, get the new worker and reload once. Without a worker the code came from the network.
+(function () {
+  var WANT = "e4eac55d931e", KEY = "campo-recarga-" + WANT, sw = navigator.serviceWorker;
+  if (!sw || !sw.controller || !window.MessageChannel) return;
+  function ask(worker) {
+    return new Promise(function (resolve) {
+      var ch = new MessageChannel(), t = setTimeout(function () { resolve(null); }, 1500);
+      ch.port1.onmessage = function (e) { clearTimeout(t); resolve(e.data); };
+      try { worker.postMessage({ type: "version" }, [ch.port2]); } catch (e) { clearTimeout(t); resolve(null); }
+    });
+  }
+  function say(text) {
+    var box = document.getElementById("toast");
+    if (!box) return;
+    box.textContent = text;
+    box.hidden = false;
+  }
+  function reloadOnce() {
+    try {
+      if (sessionStorage.getItem(KEY)) return false;
+      sessionStorage.setItem(KEY, "1");
+    } catch (e) { return false; }
+    location.reload();
+    return true;
+  }
+  ask(sw.controller).then(function (had) {
+    if (had === WANT) return;
+    say("Actualizando la app…");
+    sw.getRegistration().then(function (reg) { return reg && reg.update(); }).catch(function () {});
+    var tries = 0;
+    (function poll() {
+      (sw.controller ? ask(sw.controller) : Promise.resolve(null)).then(function (now) {
+        if (now === WANT && reloadOnce()) return;
+        if (now !== WANT && ++tries < 40) { setTimeout(poll, 1500); return; }
+        say("No se pudo terminar de actualizar la app: cerrala y abrila de nuevo con señal.");
+      });
+    })();
+  });
+})();
+</script>
 <link rel="manifest" href="/campo/manifest.webmanifest">
 <link rel="stylesheet" href="/rx/static/vendor/leaflet.css">
 <style>:root { --fondo-grafico: #F1F1F1; --verde-stine: #009D57; --verde-profundo: #045A1D; --azul-maiz: #005FAE; --azul-profundo: #073763; --rotulo-ficha-soja: #00943A; --prefijo-soja: #028E56; --prefijo-maiz: #085EA9; --acento-maiz: #0B5394; --logo-verde: #15964B; --logo-azul: #1555A2; --negro-stine: #231F20; --blanco: #FFFFFF; --arena: #D8B89B; --tierra: #B38C69; --oliva-claro: #908B67; --oliva: #585F46; --oliva-profundo: #404828; --bestia: #5B4622; --corto: #BC4700; --testigo: #908B67; --fondo: #000000; --fondo-elevado: #1A1A1A; --tinta: #FFFFFF; --tinta-suave: #C8C8C8; --linea: #3A3A3A; --acento: #009D57; --regla-titulo: #009D57; --led: #009D57; --coral: #FF6969; --led-soja: #009D57; --led-maiz: #005FAE; }</style>
@@ -52,6 +95,7 @@
       <p class="hint" id="lotes-info"></p>
     </div>
     <div id="lotes"><p class="hint">Cargando lotes…</p></div>
+    <p class="hint app-version">Versión e4eac5</p>
   </section>
 
   <section id="view-lote" hidden>
@@ -177,7 +221,7 @@
 <script>window.CAMPO = {
   backend: {"bundle": "/campo/lotes.enc", "kind": "archivo"},
   api: "/campo/api/lotes", post: "/campo/api/recuentos",
-  sw: "/campo/sw.js", scope: "/campo/", version: "c841eeace171",
+  sw: "/campo/sw.js", scope: "/campo/", version: "e4eac55d931e",
   syncTag: "recuentos"
 };</script>
 <script src="/rx/static/vendor/leaflet.js"></script>
