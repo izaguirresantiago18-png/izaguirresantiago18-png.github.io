@@ -82,10 +82,11 @@ body[data-cultivo="maiz"] .maiz-only { display: grid; }
 }
 
 /* prescription legend under the map */
-.legend { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; padding: 10px 12px; border: 1px solid var(--linea); font-size: 14px; }
+.legend { margin-top: 10px; padding: 0 12px; border: 1px solid var(--linea); font-size: 14px; }
+.legend summary { cursor: pointer; padding: 8px 0; color: var(--tinta-suave); }
+.legend-rows { display: flex; flex-direction: column; gap: 4px; padding-bottom: 10px; }
 .lg-row { display: flex; align-items: center; gap: 10px; }
 .sw { flex: none; display: inline-block; width: 22px; height: 14px; border: 1px solid var(--linea); }
-.sw.zone { background: var(--led); border-color: var(--led); }
 .sw.hex { width: 16px; height: 16px; background: transparent; border: 2px solid #fff; clip-path: polygon(25% 5%, 75% 5%, 100% 50%, 75% 95%, 25% 95%, 0 50%); }
 .sw.me { width: 14px; height: 14px; border-radius: 50%; background: var(--coral); border: 2px solid #fff; }
 .unit-pop { display: flex; flex-direction: column; gap: 4px; min-width: 180px; font-family: var(--body); color: #231F20; }
@@ -125,10 +126,25 @@ body[data-cultivo="maiz"] .maiz-only { display: grid; }
 .key { font-family: var(--title); font-size: 30px; font-weight: 700; padding: 10px 0; min-height: 58px; background: var(--fondo); color: var(--tinta); border: 1px solid var(--linea); }
 .key:active { background: var(--led); }
 .key.key-fn { font-size: 24px; color: var(--tinta-suave); }
-.muestra { border: 1px solid var(--linea); padding: 0 10px; }
-.muestra summary { cursor: pointer; padding: 10px 0; font-size: 14px; color: var(--tinta-suave); list-style: none; }
-.muestra summary::after { content: "  ✎ cambiar"; color: var(--led); }
-.muestra[open] summary::after { content: "  ▲"; }
+/* the three steps of a count: how much, repetitions here, plants */
+.paso { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid var(--linea); }
+.paso-t { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 15px; font-weight: 600; color: var(--tinta); }
+.paso-n { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 50%; background: var(--led); color: var(--blanco); font-family: var(--title); font-size: 17px; font-weight: 700; }
+.muestra-row { display: flex; gap: 12px; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; }
+.muestra-big { font-size: 18px; line-height: 1.3; }
+.muestra-big b { font-family: var(--title); font-size: 34px; font-weight: 700; letter-spacing: .5px; color: var(--led); }
+.muestra-big small { display: block; font-size: 13px; color: var(--tinta-suave); }
+.surco-field { margin: 0; width: 128px; }
+.surco-field label { font-size: 12px; color: var(--tinta-suave); }
+.surco-field input { font-size: 18px; padding: 6px 8px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { font-family: var(--body); font-size: 15px; font-weight: 600; text-transform: none; letter-spacing: 0; padding: 10px 12px; min-height: 46px; }
+.chip.is-on { background: var(--led); border-color: var(--led); color: var(--blanco); }
+.muestra-otro .field { margin-bottom: 0; }
+.muestra-otro input { font-size: 18px; }
+.mas { border: 1px solid var(--linea); padding: 0 10px; }
+.mas summary { cursor: pointer; padding: 10px 0; font-size: 14px; color: var(--tinta-suave); }
+.mas .grid3 { padding-bottom: 4px; }
 .extras { display: flex; gap: 8px; align-items: stretch; }
 .extras .photo-btn { flex: none; display: flex; align-items: center; }
 .extras textarea { flex: 1; min-height: 46px; }
@@ -150,5 +166,27 @@ body[data-cultivo="maiz"] .maiz-only { display: grid; }
 .av-cell.zona { min-width: 64px; font-size: 13px; }
 
 body[data-cultivo="maiz"] .field.maiz-only { display: flex; }
+
+/* Avance / Recuentos in one card with two tabs */
+.tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+.tab { font-family: var(--body); font-size: 16px; font-weight: 600; text-transform: none; letter-spacing: 0; padding: 8px 14px; }
+.tab.is-on { background: var(--led); border-color: var(--led); color: var(--blanco); }
+.backup-row { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--linea); }
+.backup-row button { align-self: flex-start; font-size: 15px; padding: 6px 12px; }
+
+/* map colouring switch and legend swatches */
+.map-mode { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+.map-mode button { font-family: var(--body); font-size: 14px; font-weight: 600; text-transform: none; letter-spacing: 0; padding: 6px 10px; }
+.map-mode button[aria-pressed="true"] { background: var(--led); border-color: var(--led); color: var(--blanco); }
+.sw.fill { border-color: var(--linea); }
+.sw.sel { background: transparent; border: 3px solid #FF6969; }
+.tema-btn { font-family: var(--body); min-width: 46px; }
+
+/* white background for full sun; the map keeps more of the satellite image */
+html[data-tema="claro"] { --fondo: #FFFFFF; --fondo-elevado: #F1F1F1; --tinta: #231F20; --tinta-suave: #55565A; --linea: #C8C8C8; --glow: none; }
+html[data-tema="claro"] #cmap .leaflet-tile-pane { filter: brightness(.8) saturate(.7); }
+html[data-tema="claro"] .av-cell.is-sel { outline-color: var(--tinta); }
+html[data-tema="claro"] .sw.hex { border-color: var(--tinta); }
+html[data-tema="claro"] .key:active { color: var(--blanco); }
 .ficha textarea { font: inherit; font-size: 16px; padding: 10px; border: 1px solid var(--linea); background: var(--fondo); color: var(--tinta); resize: vertical; }
 @media (max-width: 900px) { #cmap { height: 40vh; } }

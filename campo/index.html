@@ -8,6 +8,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#000000">
 <title>Recorrida · Semilla Plantada</title>
+<script>try { var tema = localStorage.getItem("campo-tema"); if (tema) document.documentElement.dataset.tema = tema; } catch (e) {}</script>
 <link rel="manifest" href="/campo/manifest.webmanifest">
 <link rel="stylesheet" href="/rx/static/vendor/leaflet.css">
 <style>:root { --fondo-grafico: #F1F1F1; --verde-stine: #009D57; --verde-profundo: #045A1D; --azul-maiz: #005FAE; --azul-profundo: #073763; --rotulo-ficha-soja: #00943A; --prefijo-soja: #028E56; --prefijo-maiz: #085EA9; --acento-maiz: #0B5394; --logo-verde: #15964B; --logo-azul: #1555A2; --negro-stine: #231F20; --blanco: #FFFFFF; --arena: #D8B89B; --tierra: #B38C69; --oliva-claro: #908B67; --oliva: #585F46; --oliva-profundo: #404828; --bestia: #5B4622; --corto: #BC4700; --testigo: #908B67; --fondo: #000000; --fondo-elevado: #1A1A1A; --tinta: #FFFFFF; --tinta-suave: #C8C8C8; --linea: #3A3A3A; --acento: #009D57; --regla-titulo: #009D57; --led: #009D57; --coral: #FF6969; --led-soja: #009D57; --led-maiz: #005FAE; }</style>
@@ -26,7 +27,7 @@
   <button type="button" id="btn-relogin" hidden>Iniciar sesión</button>
   <button type="button" id="btn-logout" class="secondary" hidden>Salir</button>
   <button type="button" id="btn-sync" class="secondary">Sincronizar</button>
-  <button type="button" id="btn-backup" class="secondary">Respaldo</button>
+  <button type="button" id="btn-tema" class="secondary tema-btn" aria-label="Pasar a fondo blanco" title="Pasar a fondo blanco">☀</button>
 </header>
 <p class="msg msg-warning campo-toast" id="toast" role="alert" hidden></p>
 
@@ -70,7 +71,15 @@
           <button type="button" class="secondary" id="btn-fit">Ver lote</button>
           <span class="gps" id="gps">GPS…</span>
         </div>
-        <div class="legend" id="legend" aria-label="Referencias de la prescripción"></div>
+        <div class="map-mode" role="group" aria-label="Qué muestran los colores del mapa">
+          <span class="hint">Colores:</span>
+          <button type="button" class="secondary" data-modo="dosis" aria-pressed="true">Dosis de la Rx</button>
+          <button type="button" class="secondary" data-modo="logro" aria-pressed="false">Logro del recuento</button>
+        </div>
+        <details class="legend" id="legend-box">
+          <summary id="legend-sum">Referencias del mapa</summary>
+          <div class="legend-rows" id="legend"></div>
+        </details>
         <p class="hint">Tocá un hexágono o un ambiente para ver su densidad y contar ahí.</p>
       </div>
       <div class="panel-col">
@@ -83,38 +92,55 @@
             <select id="f-unidad" class="u-pick" aria-label="Elegir o cambiar la unidad" required></select>
           </div>
           <div class="where" id="where" data-state="none">Esperando GPS…</div>
-          <div class="u-reps" id="u-reps" aria-live="polite"></div>
-          <div class="count-row">
-            <div class="count-box">
-              <label for="f-contadas">Plantas contadas</label>
-              <input id="f-contadas" class="big-input" type="text" inputmode="none" autocomplete="off" maxlength="4" placeholder="0" required>
+          <section class="paso" aria-labelledby="paso-1">
+            <h3 class="paso-t" id="paso-1"><span class="paso-n">1</span>Cuánto contás</h3>
+            <div class="muestra-row">
+              <div class="muestra-big" id="muestra-big" aria-live="polite"></div>
+              <div class="field surco-field"><label for="f-surco">Entre surcos (m)</label><input id="f-surco" type="number" inputmode="decimal" min="0.15" max="1.2" step="0.01" required></div>
             </div>
-            <div class="result" id="result" aria-live="polite">
-              <div><span class="num-big" id="r-plha">—</span> <span class="hint">pl/ha</span></div>
-              <div><span class="num-big" id="r-obj">—</span> <span class="hint" id="r-obj-label">del objetivo</span></div>
-            </div>
-          </div>
-          <div class="keypad" id="keypad">
-            <button type="button" class="key" data-k="1" aria-label="1">1</button>
-            <button type="button" class="key" data-k="2" aria-label="2">2</button>
-            <button type="button" class="key" data-k="3" aria-label="3">3</button>
-            <button type="button" class="key" data-k="4" aria-label="4">4</button>
-            <button type="button" class="key" data-k="5" aria-label="5">5</button>
-            <button type="button" class="key" data-k="6" aria-label="6">6</button>
-            <button type="button" class="key" data-k="7" aria-label="7">7</button>
-            <button type="button" class="key" data-k="8" aria-label="8">8</button>
-            <button type="button" class="key" data-k="9" aria-label="9">9</button>
-            <button type="button" class="key key-fn" data-k="C" aria-label="Borrar todo">C</button>
-            <button type="button" class="key" data-k="0" aria-label="0">0</button>
-            <button type="button" class="key key-fn" data-k="&lt;" aria-label="Borrar un número">⌫</button>
-          </div>
-          <details class="muestra" id="muestra">
-            <summary id="muestra-sum">Muestra</summary>
-            <div class="grid3">
+            <div class="chips" id="muestra-chips" role="group" aria-label="Largo de la muestra"></div>
+            <div class="grid2 muestra-otro" id="muestra-otro" hidden>
               <div class="field"><label for="f-surcos">Surcos</label><input id="f-surcos" type="number" inputmode="numeric" min="1" max="10" step="1" required></div>
-              <div class="field"><label for="f-metros">Metros</label><input id="f-metros" type="number" inputmode="decimal" min="0.5" max="100" step="0.1" required></div>
-              <div class="field"><label for="f-surco">Entre surcos (m)</label><input id="f-surco" type="number" inputmode="decimal" min="0.15" max="1.2" step="0.01" required></div>
+              <div class="field"><label for="f-metros">Metros de cada surco</label><input id="f-metros" type="number" inputmode="decimal" min="0.5" max="100" step="0.1" required></div>
             </div>
+          </section>
+          <section class="paso" aria-labelledby="paso-2">
+            <h3 class="paso-t" id="paso-2"><span class="paso-n">2</span>Repeticiones en esta unidad</h3>
+            <div class="u-reps" id="u-reps" aria-live="polite"></div>
+          </section>
+          <section class="paso" aria-labelledby="paso-3">
+            <h3 class="paso-t" id="paso-3"><span class="paso-n">3</span>Plantas contadas</h3>
+            <div class="count-row">
+              <div class="count-box">
+                <input id="f-contadas" class="big-input" type="text" inputmode="none" autocomplete="off" maxlength="4" placeholder="0" aria-labelledby="paso-3" required>
+              </div>
+              <div class="result" id="result" aria-live="polite">
+                <div><span class="num-big" id="r-plha">—</span> <span class="hint">pl/ha</span></div>
+                <div><span class="num-big" id="r-obj">—</span> <span class="hint" id="r-obj-label">del objetivo</span></div>
+              </div>
+            </div>
+            <div class="keypad" id="keypad">
+              <button type="button" class="key" data-k="1" aria-label="1">1</button>
+              <button type="button" class="key" data-k="2" aria-label="2">2</button>
+              <button type="button" class="key" data-k="3" aria-label="3">3</button>
+              <button type="button" class="key" data-k="4" aria-label="4">4</button>
+              <button type="button" class="key" data-k="5" aria-label="5">5</button>
+              <button type="button" class="key" data-k="6" aria-label="6">6</button>
+              <button type="button" class="key" data-k="7" aria-label="7">7</button>
+              <button type="button" class="key" data-k="8" aria-label="8">8</button>
+              <button type="button" class="key" data-k="9" aria-label="9">9</button>
+              <button type="button" class="key key-fn" data-k="C" aria-label="Borrar todo">C</button>
+              <button type="button" class="key" data-k="0" aria-label="0">0</button>
+              <button type="button" class="key key-fn" data-k="&lt;" aria-label="Borrar un número">⌫</button>
+            </div>
+          </section>
+          <div class="extras">
+            <label class="button secondary photo-btn" for="f-foto">Foto</label>
+            <input id="f-foto" type="file" accept="image/*" capture="environment" hidden>
+            <textarea id="f-obs" rows="1" maxlength="500" placeholder="Comentario (opcional)" aria-label="Comentario"></textarea>
+          </div>
+          <details class="mas" id="mas">
+            <summary id="mas-sum">Estadio, dobles y fallas (opcional)</summary>
             <div class="grid3">
               <div class="field"><label for="f-estadio">Estadio</label>
                 <select id="f-estadio"><option value="">—</option><option>VE</option><option>VC</option><option>V1</option><option>V2</option><option>V3</option><option>V4</option><option>V5</option><option>V6</option><option>V7</option><option>V8</option><option>V9</option><option>V10</option></select></div>
@@ -122,22 +148,26 @@
               <div class="field maiz-only"><label for="f-fallas">Fallas</label><input id="f-fallas" type="number" inputmode="numeric" min="0" step="1"></div>
             </div>
           </details>
-          <div class="extras">
-            <label class="button secondary photo-btn" for="f-foto">Foto</label>
-            <input id="f-foto" type="file" accept="image/*" capture="environment" hidden>
-            <textarea id="f-obs" rows="1" maxlength="500" placeholder="Comentario (opcional)" aria-label="Comentario"></textarea>
-          </div>
           <img id="f-foto-prev" class="foto-prev" alt="Foto del recuento" hidden>
           <p class="msg msg-error" id="form-error" hidden></p>
           <button type="submit" id="btn-save">Guardar recuento</button>
         </form>
-        <div class="card">
-          <div class="card-head"><h2>Avance</h2><span class="hint">Tocá una casilla para contar ahí</span></div>
-          <div class="avance" id="avance"></div>
-        </div>
-        <div class="card">
-          <h2>Recuentos del lote</h2>
-          <ul class="list rec-list" id="rec-list"></ul>
+        <div class="card tabs-card">
+          <div class="tabs" role="tablist" aria-label="Avance y recuentos del lote">
+            <button type="button" role="tab" class="tab secondary is-on" id="tab-avance" aria-selected="true" aria-controls="pane-avance">Avance</button>
+            <button type="button" role="tab" class="tab secondary" id="tab-recs" aria-selected="false" aria-controls="pane-recs">Recuentos <span id="recs-n"></span></button>
+          </div>
+          <div id="pane-avance" role="tabpanel" aria-labelledby="tab-avance">
+            <p class="hint">Una fila por densidad, una casilla por hexágono: más claro, más repeticiones. Tocá una casilla para contar ahí.</p>
+            <div class="avance" id="avance"></div>
+          </div>
+          <div id="pane-recs" role="tabpanel" aria-labelledby="tab-recs" hidden>
+            <ul class="list rec-list" id="rec-list"></ul>
+            <div class="backup-row">
+              <button type="button" id="btn-backup" class="secondary">Bajar copia de respaldo</button>
+              <span class="hint">Guarda en Descargas una copia de todos los recuentos de la tablet (sin fotos), por las dudas. Para pasarlos a la PC usá «Enviar a la PC».</span>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -147,7 +177,7 @@
 <script>window.CAMPO = {
   backend: {"bundle": "/campo/lotes.enc", "kind": "archivo"},
   api: "/campo/api/lotes", post: "/campo/api/recuentos",
-  sw: "/campo/sw.js", scope: "/campo/", version: "9b8738306e87",
+  sw: "/campo/sw.js", scope: "/campo/", version: "c841eeace171",
   syncTag: "recuentos"
 };</script>
 <script src="/rx/static/vendor/leaflet.js"></script>

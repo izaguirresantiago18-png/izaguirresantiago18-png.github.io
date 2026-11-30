@@ -1,13 +1,22 @@
 // rx_app/web/static/campo/campo_map.js
 // Map of one sown lot: the prescription (zones by dose, checks with their density and safe core) and where
-// the GPS says the user is. Same neon look as the Rx screens: zones glow in the crop LED (brighter = more
-// dose), checks are white LEDs that fill in once counted. Tapping a unit shows its dose and lets the user
-// count there without GPS.
+// the GPS says the user is. Two colourings, chosen under the map:
+//   - "dosis": one sequential scale (yellow → green → blue) over every density of the lot, checks and zones
+//     alike, so a check reads against the zone around it. Not red → green: a low dose is a decision, not a
+//     failure, and red/green is the pair colour-blind users confuse.
+//   - "logro": the counted units against their target (red < 85 %, yellow 85-95 %, green >= 95 %), grey when
+//     not counted yet. Here red does mean "something to look at".
+// Tapping a unit shows its dose and lets the user count there without GPS.
 (function () {
   "use strict";
   const ESRI = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
   const LABEL_MIN_PX = 24;   // a check label needs about this much room on screen to be readable
   const EARTH_M = 40075016.686;
+  // Viridis without its darkest end, which disappears on the dimmed satellite image.
+  const DOSE_COLORS = ["#fde725", "#90d743", "#35b779", "#21918c", "#31688e"];
+  const LOGRO = { none: "#8c8c8c", low: "#d73027", mid: "#fee08b", ok: "#1a9850", nodata: "#cfcfcf" };
+  const LOGRO_LOW = 0.85, LOGRO_OK = 0.95;   // same cut points as the legend text
+  const SELECTED = "#FF6969";                 // the "you" colour: where you are counting
   const nf0 = new Intl.NumberFormat("es-AR", { maximumFractionDigits: 0 });
   const nf2 = new Intl.NumberFormat("es-AR", { maximumFractionDigits: 2 });
 
@@ -40,34 +49,49 @@
     return { unidad: zone || null, en_nucleo: null };
   }
 
-  function mixToWhite(hex, share) {
-    const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
-    if (!m) return hex;
-    const n = parseInt(m[1], 16);
-    const ch = [n >> 16, (n >> 8) & 255, n & 255].map((c) => Math.round(c + (255 - c) * share));
-    return "#" + ch.map((c) => c.toString(16).padStart(2, "0")).join("");
-  }
-
   function kilo(v) { return Math.round(v / 1000) + "k"; }
 
-  function ledColor() {
-    return getComputedStyle(document.body).getPropertyValue("--led").trim() || "#009D57";
+  // A point along the scale (0 = first colour, 1 = last), blended between its two neighbours.
+  function along(t) {
+    const x = Math.min(Math.max(t, 0), 1) * (DOSE_COLORS.length - 1), i = Math.min(Math.floor(x), DOSE_COLORS.length - 2), f = x - i;
+    const rgb = (hex) => [1, 3, 5].map((k) => parseInt(hex.slice(k, k + 2), 16));
+    const a = rgb(DOSE_COLORS[i]), b = rgb(DOSE_COLORS[i + 1]);
+    return "#" + a.map((c, k) => Math.round(c + (b[k] - c) * f).toString(16).padStart(2, "0")).join("");
   }
 
-  // Zone fill: brighter = more dose, so the prescription reads at a glance (also used by the legend).
-  function zoneOpacity(lot) {
-    const doses = lot.unidades.filter((u) => u.tipo === "zona").map((u) => u.densidad);
-    const lo = Math.min(...doses), hi = Math.max(...doses);
-    return (d) => (hi > lo ? 0.15 + 0.5 * (d - lo) / (hi - lo) : 0.4);
+  // Every density of the lot gets its own colour, evenly spread by rank (lowest = yellow, highest = blue):
+  // by rank, not by value, so two close doses never end up with the same colour.
+  function doseScale(lot) {
+    const doses = [...new Set(lot.unidades.map((u) => u.densidad))].sort((a, b) => a - b);
+    const colour = new Map(doses.map((d, i) => [d, along(doses.length === 1 ? 0.5 : i / (doses.length - 1))]));
+    return { doses, of: (d) => colour.get(d) || along(0.5) };
   }
 
-  // What the legend under the map lists: every zone with its dose, and the densities of the checks.
-  function legend(lot) {
-    const op = zoneOpacity(lot);
-    const zones = lot.unidades.filter((u) => u.tipo === "zona").sort((a, b) => a.densidad - b.densidad || a.nombre.localeCompare(b.nombre))
-      .map((u) => ({ nombre: u.nombre, densidad: u.densidad, ha: u.ha, opacity: op(u.densidad) }));
-    const checks = [...new Set(lot.unidades.filter((u) => u.tipo === "check").map((u) => u.densidad))].sort((a, b) => a - b);
-    return { zones, checks };
+  function logroColour(ratio) {
+    if (ratio == null) return LOGRO.nodata;
+    return ratio < LOGRO_LOW ? LOGRO.low : ratio < LOGRO_OK ? LOGRO.mid : LOGRO.ok;
+  }
+
+  // What the legend under the map lists, for the colouring in use.
+  function legend(lot, mode) {
+    if (mode === "logro") {
+      return [
+        { colour: LOGRO.none, text: "Sin contar todavía" },
+        { colour: LOGRO.low, text: "Menos del 85 % del objetivo" },
+        { colour: LOGRO.mid, text: "Del 85 al 95 %" },
+        { colour: LOGRO.ok, text: "95 % o más" },
+      ];
+    }
+    const scale = doseScale(lot);
+    return scale.doses.map((d) => {
+      const units = lot.unidades.filter((u) => u.densidad === d);
+      const zones = units.filter((u) => u.tipo === "zona");
+      const checks = units.filter((u) => u.tipo === "check").length;
+      const parts = [];
+      if (zones.length) parts.push(zones.map((z) => `${z.nombre} (${nf2.format(z.ha)} ha)`).join(", "));
+      if (checks) parts.push(`${checks} check${checks === 1 ? "" : "s"}`);
+      return { colour: scale.of(d), text: `${nf0.format(d)} ${lot.dens_unidad} · ${parts.join(" · ")}` };
+    });
   }
 
   function create(el, handlers) {
@@ -76,19 +100,22 @@
     const map = L.map(el, { zoomControl: true, attributionControl: true, maxZoom: 20, zoomSnap: 0.25, zoomDelta: 0.5 });
     L.tileLayer(ESRI, { maxZoom: 20, maxNativeZoom: 18, attribution: "Esri World Imagery" }).addTo(map);
     ["zones", "checks", "me"].forEach((name, i) => (map.createPane(name).style.zIndex = [410, 420, 650][i]));
-    let lotLayer = null, labels = [], me = null, accuracy = null, bounds = null, checkWidthM = 0, current = null;
-    const unitLayers = new Map();
-    const state = { counts: {} };   // latest counts per unit, for the popups
+    let lotLayer = null, me = null, accuracy = null, bounds = null, checkWidthM = 0, current = null;
+    const unitLayers = new Map(), labels = new Map();
+    // latest counts and mean pl/ha per unit, the colouring and the unit being counted (for repaints)
+    const view = { counts: {}, means: {}, mode: "dosis", selected: null };
 
-    function unitPopup(u, counts) {
+    function unitPopup(u) {
       const box = document.createElement("div");
       box.className = "unit-pop";
-      const n = counts[u.id] || 0;
+      const n = view.counts[u.id] || 0;
       box.innerHTML = "<b></b><div class='pop-sub'></div><div class='pop-sub'></div>";
       box.querySelector("b").textContent = u.nombre;
       const subs = box.querySelectorAll(".pop-sub");
       subs[0].textContent = `${u.tipo === "check" ? "Check" : "Ambiente"} · ${nf0.format(u.densidad)} ${current.dens_unidad} · ${nf2.format(u.ha)} ha`;
-      subs[1].textContent = n ? `${n} recuento${n === 1 ? "" : "s"}` : "sin recuentos todavía";
+      const m = view.means[u.id];
+      subs[1].textContent = n ? `${n} recuento${n === 1 ? "" : "s"}` + (m != null ? ` · media ${nf0.format(m)} (${Math.round(100 * m / u.densidad)} %)` : "")
+        : "sin recuentos todavía";
       const btn = document.createElement("button");
       btn.type = "button";
       btn.textContent = "Contar acá";
@@ -101,21 +128,18 @@
       if (lotLayer) lotLayer.remove();
       unitLayers.clear();
       labels.forEach((t) => t.remove());
-      labels = [];
+      labels.clear();
       current = lot;
-      const led = ledColor();
-      const op = zoneOpacity(lot);
       lotLayer = L.layerGroup().addTo(map);
       const add = (u, layer) => {
-        layer.on("click", (e) => L.popup({ autoPan: true }).setLatLng(e.latlng).setContent(unitPopup(u, state.counts)).openOn(map));
+        layer.on("click", (e) => L.popup({ autoPan: true }).setLatLng(e.latlng).setContent(unitPopup(u)).openOn(map));
         layer.addTo(lotLayer);
         unitLayers.set(u.id, layer);
       };
-      lot.unidades.filter((u) => u.tipo === "zona").forEach((u) => add(u, L.geoJSON(u.geom, { pane: "zones", style: {
-        color: mixToWhite(led, 0.6), weight: 1.5, fillColor: led, fillOpacity: op(u.densidad) } })));
+      lot.unidades.filter((u) => u.tipo === "zona").forEach((u) => add(u, L.geoJSON(u.geom, { pane: "zones" })));
       const widths = [];
       lot.unidades.filter((u) => u.tipo === "check").forEach((u) => {
-        const layer = L.geoJSON(u.geom, { pane: "checks", style: { color: "#ffffff", weight: 2, fillColor: led, fillOpacity: 0.05 } });
+        const layer = L.geoJSON(u.geom, { pane: "checks" });
         add(u, layer);
         if (u.nucleo) {
           L.geoJSON(u.nucleo, { pane: "checks", interactive: false, style: {
@@ -123,27 +147,55 @@
         }
         const b = layer.getBounds(), c = b.getCenter();
         widths.push(map.distance(L.latLng(c.lat, b.getWest()), L.latLng(c.lat, b.getEast())));
-        labels.push(L.tooltip({ permanent: true, direction: "center", className: "unit-label" }).setLatLng(c).setContent(kilo(u.densidad)));
+        labels.set(u.id, L.tooltip({ permanent: true, direction: "center", className: "unit-label" }).setLatLng(c));
       });
       widths.sort((a, b) => a - b);
       checkWidthM = widths.length ? widths[Math.floor(widths.length / 2)] : 0;
       bounds = L.geoJSON(lot.contorno).getBounds();
-      paintCounts(lot, counts);
+      paintCounts(lot, counts, view.means);
     }
 
+    function unitStyle(u, scale) {
+      const n = view.counts[u.id] || 0;
+      const check = u.tipo === "check";
+      let fill, fillOpacity;
+      if (view.mode === "logro") {
+        const m = view.means[u.id];
+        fill = n ? logroColour(m != null ? m / u.densidad : null) : LOGRO.none;
+        fillOpacity = n ? 0.8 : (check ? 0.35 : 0.2);
+      } else {
+        fill = scale.of(u.densidad);
+        fillOpacity = check ? 0.75 : 0.35;
+      }
+      // counted units get a solid white edge in both colourings
+      const style = { fillColor: fill, fillOpacity, color: n ? "#ffffff" : (check ? "#ffffff" : fill), weight: n ? 3 : 1.5,
+        dashArray: check && !n ? "4 3" : null, opacity: 1 };
+      if (view.selected === u.id) Object.assign(style, { color: SELECTED, weight: 5, dashArray: null });
+      return style;
+    }
 
-    // Counted units light up: the check fills with the LED, a zone gets a brighter edge.
-    function paintCounts(lot, counts) {
-      state.counts = counts;
-      const led = ledColor();
+    function labelText(u) {
+      const n = view.counts[u.id] || 0, m = view.means[u.id];
+      if (view.mode === "logro") return n ? (m != null ? Math.round(100 * m / u.densidad) + " %" : "✓") : kilo(u.densidad);
+      return kilo(u.densidad) + (n ? ` · ${n}` : "");
+    }
+
+    // Colours, edges and labels from the latest counts (and means, for the "logro" colouring).
+    function paintCounts(lot, counts, means) {
+      view.counts = counts || {};
+      view.means = means || {};
+      const scale = doseScale(lot);
       lot.unidades.forEach((u) => {
         const layer = unitLayers.get(u.id);
-        if (!layer) return;
-        const n = counts[u.id] || 0;
-        if (u.tipo === "check") layer.setStyle({ fillOpacity: n ? 0.75 : 0.05, color: n ? mixToWhite(led, 0.4) : "#ffffff" });
-        else layer.setStyle({ weight: n ? 3 : 1.5 });
+        if (layer) layer.setStyle(unitStyle(u, scale));
+        const label = labels.get(u.id);
+        if (label) label.setContent(labelText(u));
       });
+      const sel = view.selected != null && unitLayers.get(view.selected);
+      if (sel) sel.bringToFront();
     }
+
+    function repaint() { if (current) paintCounts(current, view.counts, view.means); }
 
     // Density labels on the checks only when they are big enough on screen to read.
     function showLabels() {
@@ -168,6 +220,8 @@
 
     return {
       draw, paintCounts, setMe,
+      setMode: (mode) => { view.mode = mode === "logro" ? "logro" : "dosis"; repaint(); },
+      select: (id) => { if (view.selected !== id) { view.selected = id == null ? null : id; repaint(); } },
       fit: () => { if (bounds) { map.fitBounds(bounds, { padding: [8, 8] }); showLabels(); } },
       center: () => me && map.setView(me.getLatLng(), Math.max(map.getZoom(), 17)),
       resize: () => map.invalidateSize(),   // the map lives in a section that starts hidden

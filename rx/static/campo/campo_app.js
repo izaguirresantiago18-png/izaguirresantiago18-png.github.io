@@ -25,7 +25,18 @@
   const nf0 = new Intl.NumberFormat("es-AR", { maximumFractionDigits: 0 });
   const nf1 = new Intl.NumberFormat("es-AR", { maximumFractionDigits: 1 });
 
-  const state = { lot: null, pos: null, posAt: 0, manualUnit: false, photo: null, watch: null, map: null, reach: null };
+  // After saving a count the unit stays put (the next repetition is usually in the same place): the GPS
+  // only moves you to another unit if it puts you inside another check, or you walked this far away.
+  const HOLD_RELEASE_M = 40;
+  const LEGEND_OPEN_MAX = 6;   // dose rows that fit under the map without hiding the count card
+  // What is usually counted in each crop. Maize 1/1000 ha = 10 m2 over the row spacing (19,2 m at 0,52 m).
+  const PRESETS = {
+    maiz: [{ key: "milesima", surcos: 1 }, { key: "1x10", surcos: 1, metros: 10 }, { key: "2x5", surcos: 2, metros: 5 }],
+    soja: [{ key: "2x5", surcos: 2, metros: 5 }, { key: "1x5", surcos: 1, metros: 5 }, { key: "1x10", surcos: 1, metros: 10 }],
+  };
+
+  const state = { lot: null, pos: null, posAt: 0, manualUnit: false, hold: null, preset: null, photo: null, watch: null,
+    map: null, reach: null, mapMode: "dosis" };
 
   // ------------------------------------------------------------------ helpers --
   function toast(text, kind) {
@@ -74,6 +85,54 @@
 
   function lotView() { return !$("view-lote").hidden; }
 
+  // Per-device display choices (theme, map colouring). Some viewers block storage: then they are just not
+  // remembered, which is harmless.
+  function localGet(key, fallback) {
+    try { return localStorage.getItem(key) || fallback; } catch (e) { return fallback; }
+  }
+  function localSet(key, value) {
+    try { localStorage.setItem(key, value); } catch (e) { /* not remembered: see localGet */ }
+  }
+
+  function metresBetween(a, b) {
+    const k = Math.PI / 180, x = (b.lon - a.lon) * k * Math.cos((a.lat + b.lat) / 2 * k), y = (b.lat - a.lat) * k;
+    return Math.sqrt(x * x + y * y) * 6371000;
+  }
+
+  // A short buzz when the GPS moves you into another unit, so you notice without looking at the screen.
+  function buzz() {
+    try { if (navigator.vibrate) navigator.vibrate(120); } catch (e) { /* no vibration on this device */ }
+  }
+
+  // ------------------------------------------------------------------ theme --
+  // Black is the Rx app's look; white reads better in full sun. Applied before the first paint by app.html.
+  function setTema(tema) {
+    const claro = tema === "claro";
+    document.documentElement.dataset.tema = claro ? "claro" : "oscuro";
+    localSet("campo-tema", claro ? "claro" : "oscuro");
+    const b = $("btn-tema"), label = claro ? "Pasar a fondo negro" : "Pasar a fondo blanco";
+    b.textContent = claro ? "☾" : "☀";
+    b.title = label;
+    b.setAttribute("aria-label", label);
+  }
+
+  function setMapMode(mode) {
+    state.mapMode = mode === "logro" ? "logro" : "dosis";
+    localSet("campo-mapa", state.mapMode);
+    document.querySelectorAll(".map-mode [data-modo]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.modo === state.mapMode)));
+    if (state.map) state.map.setMode(state.mapMode);
+    if (state.lot) renderLegend(state.lot);
+  }
+
+  function showTab(name) {
+    ["avance", "recs"].forEach((n) => {
+      const on = n === name;
+      $("tab-" + n).classList.toggle("is-on", on);
+      $("tab-" + n).setAttribute("aria-selected", String(on));
+      $("pane-" + n).hidden = !on;
+    });
+  }
+
   // ------------------------------------------------------------- connection --
   // "sin señal" = the tablet has no network at all; "PC fuera de alcance" = network, but the PC did not
   // answer (no internet, PC off, or the app closed on the PC).
@@ -99,6 +158,9 @@
     const el = $("pending");
     el.dataset.n = left.length;
     el.textContent = left.length ? `${left.length} sin enviar` + (rejected ? ` (${rejected} a revisar)` : "") : W.done;
+    // File version: the button itself says how many are waiting, so the extra counter goes.
+    el.hidden = !!BACKEND.manual;
+    if (BACKEND.manual) $("btn-sync").textContent = left.length ? `Enviar a la PC (${left.length})` : "Enviar a la PC";
     return all;
   }
 
@@ -200,6 +262,8 @@
     }
     state.lot = lot;
     state.manualUnit = false;
+    state.hold = null;
+    state.cardUnit = undefined;
     document.body.dataset.cultivo = lot.cultivo;
     document.body.style.setProperty("--led", getComputedStyle(document.body).getPropertyValue(lot.cultivo === "maiz" ? "--led-maiz" : "--led-soja"));
     $("view-lotes").hidden = true;
@@ -210,6 +274,8 @@
     fillUnits(lot);
     await setFormDefaults(lot);
     if (!state.map) state.map = window.CampoMap.create($("cmap"), { onUnitPick: pickUnit });
+    state.map.setMode(state.mapMode);
+    state.map.select(null);
     state.map.resize();
     state.map.draw(lot, await countsByUnit(lot));
     state.map.fit();
@@ -235,42 +301,122 @@
   }
 
   function renderLegend(lot) {
-    const lg = window.CampoMap.legend(lot);
     const box = $("legend");
     box.innerHTML = "";
-    const row = (swatchClass, opacity, text) => {
+    const row = (swatchClass, colour, text) => {
       const div = document.createElement("div");
       div.className = "lg-row";
       const sw = document.createElement("i");
       sw.className = "sw " + swatchClass;
-      if (opacity != null) sw.style.opacity = opacity;
+      if (colour) sw.style.background = colour;
       const span = document.createElement("span");
       span.textContent = text;
       div.append(sw, span);
       box.appendChild(div);
     };
-    lg.zones.forEach((z) => row("zone", z.opacity, `${z.nombre}: ${nf0.format(z.densidad)} ${lot.dens_unidad} · ${nf1.format(z.ha)} ha`));
-    if (lg.checks.length) row("hex", null, `Checks: ${lg.checks.map(kilo).join(" · ")} ${lot.dens_unidad} (punteado = núcleo seguro)`);
+    const rows = window.CampoMap.legend(lot, state.mapMode);
+    rows.forEach((r) => row("fill", r.colour, r.text));
+    // A lot with many doses would push the count card off the screen: then the legend starts folded.
+    const many = rows.length > LEGEND_OPEN_MAX;
+    $("legend-sum").textContent = state.mapMode === "logro" ? "Referencias: logro del recuento"
+      : `Referencias: ${rows.length} dosis` + (many ? " (tocá para ver)" : "");
+    $("legend-box").open = !many;
+    if (lot.unidades.some((u) => u.tipo === "check")) row("hex", null, "Check: punteado = sin contar, borde blanco = contado; la línea fina de adentro es el núcleo seguro");
+    row("sel", null, "La unidad donde estás contando");
     row("me", null, "Vos (el círculo es la precisión del GPS)");
   }
 
   async function setFormDefaults(lot) {
     const surco = await DB.pref("surco-" + lot.id, lot.surco_m);
     $("f-surco").value = surco;
-    sampleFor(lot, surco);
+    renderChips(lot);
+    const saved = await DB.pref("muestra-" + lot.id, null);
+    if (saved && saved.preset === "otro") {
+      $("f-surcos").value = saved.surcos;
+      $("f-metros").value = saved.metros;
+      setPreset("otro", false);
+    } else {
+      setPreset(saved && presetOf(lot, saved.preset) ? saved.preset : defaultPreset(lot), false);
+    }
     $("f-estadio").value = await DB.pref("estadio-" + lot.id, "");
     clearCount();
   }
 
-  // Maize: one row of 1/1000 ha (10 m2 / row spacing). Soy: 2 rows of 5 m. Re-done when the spacing changes.
-  function sampleFor(lot, surco) {
-    if (lot.cultivo === "maiz") {
-      $("f-surcos").value = 1;
-      $("f-metros").value = surco > 0 ? (Math.round(100 / surco) / 10).toFixed(1) : "";
-    } else {
-      $("f-surcos").value = lot.muestra.surcos;
-      $("f-metros").value = lot.muestra.metros;
+  function presetsOf(lot) { return PRESETS[lot.cultivo === "maiz" ? "maiz" : "soja"]; }
+  function presetOf(lot, key) { return presetsOf(lot).find((p) => p.key === key); }
+
+  // Maize: 1/1000 ha. Soy: what the Rx says (2 rows of 5 m unless the lot says otherwise).
+  function defaultPreset(lot) {
+    if (lot.cultivo === "maiz") return "milesima";
+    const m = lot.muestra || {};
+    const hit = presetsOf(lot).find((p) => p.surcos === m.surcos && p.metros === m.metros);
+    return hit ? hit.key : "2x5";
+  }
+
+  function milesimaM(surco) { return surco > 0 ? Math.round(100 / surco) / 10 : null; }
+
+  function presetMetros(p, surco) { return p.key === "milesima" ? milesimaM(surco) : p.metros; }
+
+  function chipLabel(p, surco) {
+    const m = presetMetros(p, surco);
+    const base = `${p.surcos} surco${p.surcos === 1 ? "" : "s"} × ${m == null ? "—" : String(m).replace(".", ",")} m`;
+    return p.key === "milesima" ? `${base} (1/1000 ha)` : base;
+  }
+
+  function renderChips(lot) {
+    const box = $("muestra-chips");
+    box.innerHTML = "";
+    const surco = Number($("f-surco").value);
+    [...presetsOf(lot), { key: "otro" }].forEach((p) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "chip secondary";
+      b.dataset.preset = p.key;
+      b.textContent = p.key === "otro" ? "Otro largo…" : chipLabel(p, surco);
+      b.addEventListener("click", () => setPreset(p.key, true));
+      box.appendChild(b);
+    });
+  }
+
+  // Apply a sample choice; "otro" opens the three fields. Remembered per lot on the tablet.
+  function setPreset(key, remember) {
+    const lot = state.lot;
+    const p = presetOf(lot, key);
+    state.preset = p ? key : "otro";
+    if (p) {
+      $("f-surcos").value = p.surcos;
+      $("f-metros").value = presetMetros(p, Number($("f-surco").value));
     }
+    $("muestra-otro").hidden = state.preset !== "otro";
+    document.querySelectorAll("#muestra-chips .chip").forEach((b) => {
+      const on = b.dataset.preset === state.preset;
+      b.classList.toggle("is-on", on);
+      b.setAttribute("aria-pressed", String(on));
+    });
+    if (remember) rememberSample();
+    updateMuestra();
+    compute();
+  }
+
+  function rememberSample() {
+    const lot = state.lot;
+    if (!lot) return;
+    DB.setPref("muestra-" + lot.id, { preset: state.preset, surcos: Number($("f-surcos").value), metros: Number($("f-metros").value) })
+      .catch(() => toast("No se pudo recordar la muestra en la tablet: vale solo para este recuento.", "error"));
+  }
+
+  // The row spacing changed: 1/1000 ha changes its length, the chips their labels.
+  function onSpacing() {
+    const lot = state.lot;
+    if (!lot) return;
+    const surco = Number($("f-surco").value);
+    if (state.preset === "milesima") $("f-metros").value = milesimaM(surco);
+    document.querySelectorAll("#muestra-chips .chip").forEach((b) => {
+      const p = presetOf(lot, b.dataset.preset);
+      if (p) b.textContent = chipLabel(p, surco);
+    });
+    updateMuestra();
+    compute();
   }
 
   function clearCount() {
@@ -389,11 +535,21 @@
     $("btn-save").textContent = `Guardar R${mine.length + 1}`;
   }
 
-  // The sample rarely changes between repetitions: one line, tap to change it.
+  // Step 1 in big letters: how many metres of how many rows to count, and the area that makes.
   function updateMuestra() {
-    const surcos = $("f-surcos").value, metros = $("f-metros").value, surco = $("f-surco").value, est = $("f-estadio").value;
-    $("muestra-sum").textContent = `${surcos} surco${surcos === "1" ? "" : "s"} × ${String(metros).replace(".", ",")} m · ` +
-      `${String(surco).replace(".", ",")} m entre surcos · ${est || "sin estadio"}`;
+    const surcos = Number($("f-surcos").value), metros = Number($("f-metros").value), surco = Number($("f-surco").value);
+    const box = $("muestra-big");
+    box.innerHTML = "";
+    const add = (tag, text) => { const e = document.createElement(tag); e.textContent = text; box.appendChild(e); return e; };
+    if (!(surcos > 0 && metros > 0)) { add("span", "Elegí cuánto vas a contar"); return; }
+    add("span", "Contá ");
+    add("b", `${String(metros).replace(".", ",")} m`);
+    add("span", surcos === 1 ? " de " : " en cada uno de ");
+    add("b", `${surcos} surco${surcos === 1 ? "" : "s"}`);
+    const area = surcos * metros * surco;
+    if (area > 0) add("small", `= ${nf1.format(area)} m² a ${String(surco).replace(".", ",")} m entre surcos`);
+    const est = $("f-estadio").value;
+    $("mas-sum").textContent = "Estadio, dobles y fallas (opcional)" + (est ? ` · ${est}` : "");
   }
 
   function onKey(k) {
@@ -414,7 +570,13 @@
     const done = lot.unidades.filter((u) => counts[u.id]).length;
     $("lote-avance").textContent = `${done} de ${lot.unidades.length} unidades con recuento`;
     $("lote-bar").style.width = (100 * done / lot.unidades.length) + "%";
-    state.map.paintCounts(lot, counts);
+    const means = {};
+    lot.unidades.forEach((u) => {
+      const m = mean(recs.filter((r) => r.unidad_id === u.id).map((r) => r.pl_ha));
+      if (m != null) means[u.id] = m;
+    });
+    state.map.paintCounts(lot, counts, means);
+    $("recs-n").textContent = recs.length ? `(${recs.length})` : "";
     renderAvance(lot, recs, counts);
     renderUnitCard();
     const ul = $("rec-list");
@@ -482,10 +644,26 @@
     state.map.setMe(pos.lat, pos.lon, pos.acc);
     if (!state.manualUnit) {
       const hit = window.CampoMap.locate(state.lot, pos.lat, pos.lon);
-      $("f-unidad").value = hit.unidad ? hit.unidad.id : "";
+      const cur = selectedUnit();
+      if (gpsMoves(hit, cur, pos)) {
+        if (cur) buzz();
+        $("f-unidad").value = hit.unidad.id;
+        state.hold = null;
+      }
       showWhere(hit, pos);
       compute();
     }
+  }
+
+  // The GPS picks the unit you stand in, but never drops the one you have (leaving the lot, a jump of the
+  // signal) and, right after a save, keeps it unless you walked into another check or well away from it.
+  function gpsMoves(hit, cur, pos) {
+    if (!hit.unidad) return false;
+    if (!cur) return true;
+    if (hit.unidad.id === cur.id) return false;
+    if (!state.hold || state.hold.id !== cur.id) return true;
+    if (hit.unidad.tipo === "check") return true;
+    return state.hold.lat != null && metresBetween(pos, state.hold) > HOLD_RELEASE_M;
   }
 
   // The box above the form: where the GPS puts you, or the unit you chose by hand.
@@ -493,23 +671,30 @@
     const el = $("where");
     el.innerHTML = "";
     const text = (t) => el.appendChild(document.createTextNode(t));
-    const bold = (t) => { const b = document.createElement("b"); b.textContent = t; el.appendChild(b); };
+    const cur = selectedUnit();
     if (state.manualUnit) {
-      const u = selectedUnit();
-      el.dataset.state = u ? "core" : "none";
-      text(u ? "Elegida a mano (sin GPS)" : "Elegí la unidad.");
-      if (state.pos) el.appendChild(button("Usar GPS", () => { state.manualUnit = false; onPosition(state.pos); }, true));
+      el.dataset.state = cur ? "core" : "none";
+      text(cur ? "Elegida a mano: queda fija hasta que elijas otra." : "Elegí la unidad.");
+      if (state.pos) el.appendChild(button("Usar GPS", () => { state.manualUnit = false; state.hold = null; onPosition(state.pos); }, true));
       return;
     }
     if (!hit) {
-      el.dataset.state = "none";
-      text("Sin GPS todavía: tocá el hexágono en el mapa o elegí la unidad de la lista.");
+      el.dataset.state = cur ? "core" : "none";
+      text(cur ? "Sin GPS: sigue elegida esta unidad." : "Sin GPS todavía: tocá el hexágono en el mapa o elegí la unidad de la lista.");
       return;
     }
     const acc = pos ? ` · GPS ±${Math.round(pos.acc)} m` : "";
-    if (!hit.unidad) {
+    if (!cur) {
       el.dataset.state = "outside";
       text("Fuera de las unidades de la Rx" + acc + ". Tocá la unidad en el mapa si corresponde.");
+      return;
+    }
+    if (!hit.unidad || hit.unidad.id !== cur.id) {
+      // kept on purpose (gpsMoves): say so, and offer the unit the GPS sees, if any
+      el.dataset.state = "edge";
+      text((hit.unidad ? `El GPS te ubica en ${hit.unidad.nombre}` : "Fuera de las unidades de la Rx") + acc + ` · sigue elegida ${cur.nombre}.`);
+      const other = hit.unidad;
+      if (other) el.appendChild(button(`Pasar a ${other.nombre}`, () => { state.hold = null; $("f-unidad").value = other.id; onPosition(state.pos); }, true));
       return;
     }
     const u = hit.unidad;
@@ -528,6 +713,7 @@
 
   function pickUnit(u) {
     state.manualUnit = true;
+    state.hold = null;
     $("f-unidad").value = u.id;
     showWhere();
     compute();
@@ -544,10 +730,11 @@
     const lot = state.lot;
     if (!lot) return;
     const u = selectedUnit();
-    if ((u && u.id) !== state.cardUnit) {   // the unit changed: its card and the highlighted box follow
+    if ((u && u.id) !== state.cardUnit) {   // the unit changed: its card, the highlighted box and hexagon follow
       state.cardUnit = u && u.id;
       renderUnitCard();
       if (state.recs) renderAvance(lot, state.recs, state.counts || {});
+      if (state.map) state.map.select(u ? u.id : null);
     }
     updateMuestra();
     const pl = plantsPerHa(Number($("f-contadas").value), Number($("f-surcos").value), Number($("f-metros").value),
@@ -634,10 +821,13 @@
     const n = (await DB.byLote(lot.id)).filter((r) => r.unidad_id === u.id).length;
     toast(`Guardado en la tablet: ${u.nombre}, repetición ${n} · ${nf0.format(rec.pl_ha)} pl/ha`);
     clearCount();
-    state.manualUnit = false;
+    rememberSample();
+    // The unit stays for the next repetition (by hand: until you pick another; by GPS: see gpsMoves).
+    if (!state.manualUnit) state.hold = { id: u.id, lat: pos ? pos.lat : null, lon: pos ? pos.lon : null };
     await refreshPending();
     await renderRecs();
-    if (state.pos) onPosition(state.pos);
+    if (state.manualUnit) showWhere();
+    else if (state.pos) onPosition(state.pos);
     else showWhere(null);
     askBackgroundSync();
     autoSync();
@@ -879,10 +1069,18 @@
     $("f-contadas").addEventListener("input", (e) => { e.target.value = e.target.value.replace(/\D/g, "").slice(0, 4); });
     $("f-unidad").addEventListener("change", () => {
       state.manualUnit = true;
+      state.hold = null;
       showWhere();
       compute();
     });
-    $("f-surco").addEventListener("change", () => state.lot && sampleFor(state.lot, Number($("f-surco").value)));
+    $("f-surco").addEventListener("change", onSpacing);
+    ["f-surcos", "f-metros"].forEach((id) => $(id).addEventListener("change", () => { if (state.preset === "otro") rememberSample(); }));
+    setTema(localGet("campo-tema", "oscuro"));
+    $("btn-tema").addEventListener("click", () => setTema(document.documentElement.dataset.tema === "claro" ? "oscuro" : "claro"));
+    setMapMode(localGet("campo-mapa", "dosis"));
+    document.querySelectorAll(".map-mode [data-modo]").forEach((b) => b.addEventListener("click", () => setMapMode(b.dataset.modo)));
+    $("tab-avance").addEventListener("click", () => showTab("avance"));
+    $("tab-recs").addEventListener("click", () => showTab("recs"));
     $("f-foto").addEventListener("change", onPhoto);
     window.addEventListener("online", () => { setNet(); connect().catch(() => {}); });
     window.addEventListener("offline", () => { state.reach = null; setNet(); });
