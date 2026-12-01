@@ -1010,12 +1010,9 @@
   // Counts not shared yet (or all of them again when there is nothing new) as one file, photos included,
   // through Android's share sheet (WhatsApp, Gmail, Drive...) or as a download. The PC imports it with
   // importar_recuentos.bat; importing the same count twice does nothing.
-  async function exportToPc() {
-    const all = await DB.all("recuentos");
-    let recs = all.filter((r) => !r.exportado_at);
-    const again = !recs.length;
-    if (again) recs = all;
-    if (!recs.length) { toast("Todavía no hay recuentos para enviar."); return; }
+  // The file the PC imports (importar_recuentos.bat): the counts with their photos. .txt because Android's
+  // share sheet does not take .json files; the content is JSON all the same.
+  async function countsFile(recs, suffix) {
     const out = [];
     for (const r of recs) {
       const row = {};
@@ -1025,9 +1022,26 @@
       out.push(row);
     }
     const stamp = localISO(new Date()).slice(0, 16).replace("T", "_").replace(":", "");
-    // .txt: Android's share sheet does not take .json files; the content is JSON all the same.
-    const file = new File([JSON.stringify({ tipo: "recorrida_semilla_plantada", version: 1, exportado: localISO(new Date()),
-      recuentos: out })], `recuentos_recorrida_${stamp}.txt`, { type: "text/plain" });
+    return new File([JSON.stringify({ tipo: "recorrida_semilla_plantada", version: 1, exportado: localISO(new Date()),
+      recuentos: out })], `recuentos_recorrida_${stamp}${suffix}.txt`, { type: "text/plain" });
+  }
+
+  function download(file) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(file);
+    a.download = file.name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
+  async function exportToPc() {
+    const all = await DB.all("recuentos");
+    let recs = all.filter((r) => !r.exportado_at);
+    const again = !recs.length;
+    if (again) recs = all;
+    if (!recs.length) { toast("Todavía no hay recuentos para enviar."); return; }
+    const file = await countsFile(recs, "");
     let shared = false;
     try {
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
@@ -1037,14 +1051,7 @@
     } catch (err) {
       if (err && err.name === "AbortError") { toast("No se envió nada."); return; }
     }
-    if (!shared) {
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(file);
-      a.download = file.name;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-    }
+    if (!shared) download(file);
     const now = localISO(new Date());
     for (const r of recs) {
       r.exportado_at = r.exportado_at || now;
@@ -1057,16 +1064,15 @@
         (again ? " (No había nuevos: van todos de nuevo, la PC no los duplica.)" : ""));
   }
 
+  // Every count, photos included, saved in the tablet's Download folder in the format the PC imports: the way
+  // out when the share sheet does not work (1/12), by USB cable or uploaded to OneDrive. Marks nothing as sent.
   async function backup() {
     const recs = await DB.all("recuentos");
-    const blob = new Blob([JSON.stringify({ exportado: localISO(new Date()), recuentos: recs }, null, 1)], { type: "application/json" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `recorrida_${localISO(new Date()).slice(0, 10)}.json`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    toast(`Respaldo con ${recs.length} recuentos guardado en Descargas (las fotos quedan en la tablet).`);
+    if (!recs.length) { toast("Todavía no hay recuentos en la tablet."); return; }
+    const file = await countsFile(recs, "_todos");
+    download(file);
+    toast(`${recs.length} recuentos (con fotos) guardados en Descargas de la tablet: ${file.name}. ` +
+      "Pasalo a la PC con el cable USB o subilo a OneDrive.");
   }
 
   // ----------------------------------------------------------------- routing --

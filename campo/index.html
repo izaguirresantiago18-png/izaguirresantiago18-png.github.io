@@ -14,7 +14,7 @@
 // (30/11: the theme button showed, the map colours did nothing): ask the worker which version it is and, if
 // it is another one, get the new worker and reload once. Without a worker the code came from the network.
 (function () {
-  var WANT = "19c88ff70145", KEY = "campo-recarga-" + WANT, sw = navigator.serviceWorker;
+  var WANT = "c4dbb7bd9fd9", KEY = "campo-recarga-" + WANT, sw = navigator.serviceWorker;
   if (!sw || !sw.controller || !window.MessageChannel) return;
   function ask(worker) {
     return new Promise(function (resolve) {
@@ -95,7 +95,7 @@
       <p class="hint" id="lotes-info"></p>
     </div>
     <div id="lotes"><p class="hint">Cargando lotes…</p></div>
-    <p class="hint app-version">Versión 19c88f</p>
+    <p class="hint app-version">Versión c4dbb7</p>
   </section>
 
   <section id="view-lote" hidden>
@@ -209,8 +209,8 @@
           <div id="pane-recs" role="tabpanel" aria-labelledby="tab-recs" hidden>
             <ul class="list rec-list" id="rec-list"></ul>
             <div class="backup-row">
-              <button type="button" id="btn-backup" class="secondary">Bajar copia de respaldo</button>
-              <span class="hint">Guarda en Descargas una copia de todos los recuentos de la tablet (sin fotos), por las dudas. Para pasarlos a la PC usá «Enviar a la PC».</span>
+              <button type="button" id="btn-backup" class="secondary">Guardar archivo en la tablet</button>
+              <span class="hint">Guarda en Descargas de la tablet un archivo con todos los recuentos y sus fotos, el mismo que importa la PC. Sirve si «Enviar a la PC» no te deja compartir: pasalo con el cable USB o subilo a OneDrive.</span>
             </div>
           </div>
         </div>
@@ -222,7 +222,7 @@
 <script>window.CAMPO = {
   backend: {"bundle": "/campo/lotes.enc", "kind": "archivo"},
   api: "/campo/api/lotes", post: "/campo/api/recuentos",
-  sw: "/campo/sw.js", scope: "/campo/", version: "19c88ff70145",
+  sw: "/campo/sw.js", scope: "/campo/", version: "c4dbb7bd9fd9",
   syncTag: "recuentos"
 };</script>
 <script src="/rx/static/vendor/leaflet.js"></script>
