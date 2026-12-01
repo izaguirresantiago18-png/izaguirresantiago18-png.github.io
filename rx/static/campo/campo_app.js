@@ -1213,8 +1213,8 @@
     if (gone.length) await DB.setPref("borrados", allGone);
     await refreshPending();
     if (state.lot && lotView()) await renderRecs();
-    toast(shared ? `${recs.length} recuento(s) listos: elegí WhatsApp o Gmail y mandátelos a vos mismo.`
-      : `Archivo ${file.name} guardado en Descargas: mandátelo a la PC por WhatsApp o mail.` +
+    toast(shared ? `${recs.length + gone.length} cambio(s) listos: guardalos con OneDrive en Recuentos tablet › «1 - Archivos de la tablet» (o mandalos por mail). La PC los importa sola cada 15 minutos.`
+      : `Archivo ${file.name} guardado en Descargas de la tablet: subilo con OneDrive a «1 - Archivos de la tablet» o pasalo por cable.` +
         (again ? " (No había nuevos: van todos de nuevo, la PC no los duplica.)" : ""));
   }
 
