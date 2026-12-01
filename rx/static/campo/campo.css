@@ -46,7 +46,8 @@ body.campo { font-size: 16px; }
 #cmap .leaflet-zones-pane > svg, #cmap .leaflet-checks-pane > svg, #cmap .leaflet-me-pane > svg { pointer-events: none; }
 .map-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
 .map-tools button, .map-tools .button { font-size: 16px; padding: 6px 12px; }
-.llegar { display: inline-flex; gap: 8px; flex-wrap: wrap; }
+.llegar { display: inline-flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.coords { font-size: 13px; color: var(--tinta-suave); font-variant-numeric: tabular-nums; }
 .lot-card .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .lot-card .actions .button { font-size: 16px; padding: 6px 12px; }
 .gps { font-size: 13px; color: var(--tinta-suave); }

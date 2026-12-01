@@ -255,9 +255,13 @@
   }
 
   // Google Maps from where you are to a point inside the lot, and the same link to send by WhatsApp.
-  function routeUrl(lot) {
+  // A pin on the exact point (maps/search with coordinates), then «Cómo llegar» inside Maps. A directions
+  // link (maps/dir) left the routing end to Google, which in the country can land km from the lot (1/12).
+  function lotPin(lot) {
     const p = window.CampoMap.place(lot);
-    return p && `https://www.google.com/maps/dir/?api=1&destination=${p.lat.toFixed(6)},${p.lon.toFixed(6)}`;
+    if (!p) return null;
+    const coords = `${p.lat.toFixed(6)},${p.lon.toFixed(6)}`;
+    return { coords, url: `https://www.google.com/maps/search/?api=1&query=${coords}` };
   }
 
   function linkButton(text, href) {
@@ -270,11 +274,18 @@
     return a;
   }
 
-  function addRouteLinks(box, lot) {
-    const route = routeUrl(lot);
-    if (!route) return;
-    box.appendChild(linkButton("Cómo llegar", route));
-    box.appendChild(linkButton("Compartir por WhatsApp", "https://wa.me/?text=" + encodeURIComponent(`Lote ${lot.nombre}: ${route}`)));
+  function addRouteLinks(box, lot, withCoords) {
+    const pin = lotPin(lot);
+    if (!pin) return;
+    const shown = pin.coords.replace(",", ", ");
+    box.appendChild(linkButton("Ubicación en Maps", pin.url));
+    box.appendChild(linkButton("Compartir por WhatsApp",
+      "https://wa.me/?text=" + encodeURIComponent(`Lote ${lot.nombre} (${shown}): ${pin.url}`)));
+    if (!withCoords) return;
+    const note = document.createElement("span");
+    note.className = "coords";
+    note.textContent = shown;
+    box.appendChild(note);
   }
 
   // -------------------------------------------------------------------- lot --
@@ -298,7 +309,7 @@
     $("lote-nombre").textContent = lot.nombre;
     $("lote-meta").textContent = `${lot.material} · ${lot.region} · Rx en ${lot.dens_unidad}`;
     $("lote-llegar").replaceChildren();
-    addRouteLinks($("lote-llegar"), lot);
+    addRouteLinks($("lote-llegar"), lot, true);
     $("r-obj-label").textContent = objectiveLabel(lot);
     fillUnits(lot);
     await setFormDefaults(lot);
