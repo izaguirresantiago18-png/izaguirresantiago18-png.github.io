@@ -29,14 +29,15 @@
   // only moves you to another unit if it puts you inside another check, or you walked this far away.
   const HOLD_RELEASE_M = 40;
   const LEGEND_OPEN_MAX = 6;   // dose rows that fit under the map without hiding the count card
-  // What is usually counted in each crop. Maize 1/1000 ha = 10 m2 over the row spacing (19,2 m at 0,52 m).
+  // What is usually counted in each crop, the first one by default. Maize 1/1000 ha = 10 m2 over the row
+  // spacing (19,2 m at 0,52 m); soy 1 row of 5 m (1/12). A change is remembered for every lot of that crop.
   const PRESETS = {
     maiz: [{ key: "milesima", surcos: 1 }, { key: "1x10", surcos: 1, metros: 10 }, { key: "2x5", surcos: 2, metros: 5 }],
-    soja: [{ key: "2x5", surcos: 2, metros: 5 }, { key: "1x5", surcos: 1, metros: 5 }, { key: "1x10", surcos: 1, metros: 10 }],
+    soja: [{ key: "1x5", surcos: 1, metros: 5 }, { key: "2x5", surcos: 2, metros: 5 }, { key: "1x10", surcos: 1, metros: 10 }],
   };
 
   const state = { lot: null, pos: null, posAt: 0, manualUnit: false, hold: null, preset: null, photo: null, watch: null,
-    map: null, reach: null, mapMode: "dosis" };
+    map: null, reach: null, mapMode: "dosis", editing: null };
 
   // ------------------------------------------------------------------ helpers --
   function toast(text, kind) {
@@ -158,9 +159,12 @@
     const el = $("pending");
     el.dataset.n = left.length;
     el.textContent = left.length ? `${left.length} sin enviar` + (rejected ? ` (${rejected} a revisar)` : "") : W.done;
-    // File version: the button itself says how many are waiting, so the extra counter goes.
+    // File version: the button itself says how many are waiting (deletions of sent counts too).
     el.hidden = !!BACKEND.manual;
-    if (BACKEND.manual) $("btn-sync").textContent = left.length ? `Enviar a la PC (${left.length})` : "Enviar a la PC";
+    if (BACKEND.manual) {
+      const n = left.length + (await DB.pref("borrados", [])).filter((g) => !g.exportado_at).length;
+      $("btn-sync").textContent = n ? `Enviar a la PC (${n})` : "Enviar a la PC";
+    }
     return all;
   }
 
@@ -298,6 +302,8 @@
       return;
     }
     state.lot = lot;
+    state.editing = null;
+    state.ambientes = window.CampoMap.ambientes(lot);
     state.manualUnit = false;
     state.hold = null;
     state.cardUnit = undefined;
@@ -370,7 +376,7 @@
     const surco = await DB.pref("surco-" + lot.id, lot.surco_m);
     $("f-surco").value = surco;
     renderChips(lot);
-    const saved = await DB.pref("muestra-" + lot.id, null);
+    const saved = await DB.pref("muestra-" + cropOf(lot), null);
     if (saved && saved.preset === "otro") {
       $("f-surcos").value = saved.surcos;
       $("f-metros").value = saved.metros;
@@ -382,16 +388,10 @@
     clearCount();
   }
 
-  function presetsOf(lot) { return PRESETS[lot.cultivo === "maiz" ? "maiz" : "soja"]; }
+  function cropOf(lot) { return lot.cultivo === "maiz" ? "maiz" : "soja"; }
+  function presetsOf(lot) { return PRESETS[cropOf(lot)]; }
   function presetOf(lot, key) { return presetsOf(lot).find((p) => p.key === key); }
-
-  // Maize: 1/1000 ha. Soy: what the Rx says (2 rows of 5 m unless the lot says otherwise).
-  function defaultPreset(lot) {
-    if (lot.cultivo === "maiz") return "milesima";
-    const m = lot.muestra || {};
-    const hit = presetsOf(lot).find((p) => p.surcos === m.surcos && p.metros === m.metros);
-    return hit ? hit.key : "2x5";
-  }
+  function defaultPreset(lot) { return presetsOf(lot)[0].key; }
 
   function milesimaM(surco) { return surco > 0 ? Math.round(100 / surco) / 10 : null; }
 
@@ -418,7 +418,7 @@
     });
   }
 
-  // Apply a sample choice; "otro" opens the three fields. Remembered per lot on the tablet.
+  // Apply a sample choice; "otro" opens the three fields. Remembered per crop on the tablet.
   function setPreset(key, remember) {
     const lot = state.lot;
     const p = presetOf(lot, key);
@@ -440,8 +440,8 @@
 
   function rememberSample() {
     const lot = state.lot;
-    if (!lot) return;
-    DB.setPref("muestra-" + lot.id, { preset: state.preset, surcos: Number($("f-surcos").value), metros: Number($("f-metros").value) })
+    if (!lot || state.editing) return;   // correcting an old count does not change what you count next
+    DB.setPref("muestra-" + cropOf(lot), { preset: state.preset, surcos: Number($("f-surcos").value), metros: Number($("f-metros").value) })
       .catch(() => toast("No se pudo recordar la muestra en la tablet: vale solo para este recuento.", "error"));
   }
 
@@ -493,47 +493,91 @@
 
   function pct(value, target) { return target ? Math.round(100 * value / target) + " %" : "—"; }
 
-  // Avance: one row per density of the Rx (checks), one box per hexagon with its repetitions, then the
-  // zones. A box is brighter with 1, 2, 3+ repetitions; tapping it counts there.
+  const AMB_ORDER = ["Alta", "Media", "Baja"];
+
+  // Avance: the checks in a table, one row per density of the Rx and one column per ambiente (Alta, Media,
+  // Baja) when the Rx says it; one box per hexagon with its repetitions. Then the zones. A box is brighter
+  // with 1, 2, 3+ repetitions; tapping it counts there.
   function renderAvance(lot, recs, counts) {
     const box = $("avance");
     box.innerHTML = "";
     const sel = selectedUnit();
+    const amb = state.ambientes || new Map();
+    const cell = (u, zone) => {
+      const n = counts[u.id] || 0;
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = `av-cell n${Math.min(n, 3)}` + (zone ? " zona" : "") + (sel && sel.id === u.id ? " is-sel" : "");
+      b.textContent = zone ? `${kilo(u.densidad)} · ${n}` : String(n);
+      b.title = `${u.nombre}: ${n} repetición(es)`;
+      b.setAttribute("aria-label", b.title);
+      b.addEventListener("click", () => { pickUnit(u); $("form").scrollIntoView({ behavior: "smooth", block: "start" }); });
+      return b;
+    };
+    const label = (title, sub, cls) => {
+      const div = document.createElement("div");
+      div.className = cls || "av-label";
+      div.innerHTML = "<b></b><span></span>";
+      div.querySelector("b").textContent = title;
+      div.querySelector("span").textContent = sub;
+      return div;
+    };
     const row = (title, sub, units, zone) => {
       const div = document.createElement("div");
       div.className = "av-row";
-      const label = document.createElement("div");
-      label.className = "av-label";
-      label.innerHTML = "<b></b><span></span>";
-      label.querySelector("b").textContent = title;
-      label.querySelector("span").textContent = sub;
       const cells = document.createElement("div");
       cells.className = "av-cells";
-      units.forEach((u) => {
-        const n = counts[u.id] || 0;
-        const b = document.createElement("button");
-        b.type = "button";
-        b.className = `av-cell n${Math.min(n, 3)}` + (zone ? " zona" : "") + (sel && sel.id === u.id ? " is-sel" : "");
-        b.textContent = zone ? `${kilo(u.densidad)} · ${n}` : String(n);
-        b.title = `${u.nombre}: ${n} repetición(es)`;
-        b.setAttribute("aria-label", b.title);
-        b.addEventListener("click", () => { pickUnit(u); $("form").scrollIntoView({ behavior: "smooth", block: "start" }); });
-        cells.appendChild(b);
-      });
-      div.append(label, cells);
+      units.forEach((u) => cells.appendChild(cell(u, zone)));
+      div.append(label(title, sub), cells);
       box.appendChild(div);
     };
-    const byUnit = (u) => recs.filter((r) => r.unidad_id === u.id).map((r) => r.pl_ha);
-    const checks = lot.unidades.filter((u) => u.tipo === "check");
-    [...new Set(checks.map((u) => u.densidad))].sort((a, b) => a - b).forEach((d) => {
-      const units = checks.filter((u) => u.densidad === d).sort((a, b) => a.nombre.localeCompare(b.nombre));
-      const m = mean(units.flatMap(byUnit));
-      row(kilo(d), m == null ? "sin recuentos" : `${nf0.format(m)} · ${pct(m, d)}`, units, false);
-    });
+    const byUnit = (u) => recs.filter((r) => r.unidad_id === u.id);
+    const doseSub = (units, d) => {
+      const m = mean(units.flatMap(byUnit).map((r) => r.pl_ha));
+      return m == null ? "sin recuentos" : `${nf0.format(m)} · ${pct(m, d)}`;
+    };
+    const checks = lot.unidades.filter((u) => u.tipo === "check").sort((a, b) => a.nombre.localeCompare(b.nombre));
+    const doses = [...new Set(checks.map((u) => u.densidad))].sort((a, b) => a - b);
+    const cols = AMB_ORDER.filter((a) => checks.some((u) => amb.get(u.id) === a));
+    if (cols.length && checks.some((u) => !amb.get(u.id))) cols.push(null);   // checks the Rx does not place
+    if (cols.length) {
+      const grid = document.createElement("div");
+      grid.className = "av-table";
+      grid.style.gridTemplateColumns = `92px repeat(${cols.length}, minmax(0, 1fr))`;
+      grid.appendChild(document.createElement("div"));
+      cols.forEach((a) => {
+        // how the ambiente is doing overall: mean of each count's % of its own target
+        const ratios = checks.filter((u) => (amb.get(u.id) || null) === a).flatMap(byUnit).map((r) => r.pl_ha / r.densidad);
+        const m = mean(ratios);
+        grid.appendChild(label(a || "Sin ambiente", m == null ? "sin recuentos" : `${Math.round(100 * m)} % del objetivo`, "av-head"));
+      });
+      doses.forEach((d) => {
+        const units = checks.filter((u) => u.densidad === d);
+        grid.appendChild(label(kilo(d), doseSub(units, d)));
+        cols.forEach((a) => {
+          const td = document.createElement("div");
+          td.className = "av-cells";
+          units.filter((u) => (amb.get(u.id) || null) === a).forEach((u) => td.appendChild(cell(u, false)));
+          grid.appendChild(td);
+        });
+      });
+      box.appendChild(grid);
+    } else {
+      doses.forEach((d) => {
+        const units = checks.filter((u) => u.densidad === d);
+        row(kilo(d), doseSub(units, d), units, false);
+      });
+      if (checks.length) {
+        const note = document.createElement("p");
+        note.className = "hint";
+        note.textContent = "La Rx de este lote no indica si los checks son de alta, media o baja.";
+        box.appendChild(note);
+      }
+    }
     const zones = lot.unidades.filter((u) => u.tipo === "zona").sort((a, b) => a.densidad - b.densidad);
     if (zones.length) {
-      const m = mean(zones.flatMap(byUnit));
-      row("Ambientes", m == null ? "sin recuentos" : `media ${nf0.format(m)}`, zones, true);
+      const m = mean(zones.flatMap(byUnit).map((r) => r.pl_ha));
+      row("Zonas", m == null ? "sin recuentos" : `media ${nf0.format(m)}`, zones, true);
     }
   }
 
@@ -572,7 +616,7 @@
       if (c != null) stats.querySelector(".c").textContent = c.toFixed(1).replace(".", ",") + " %";
       reps.appendChild(stats);
     }
-    $("btn-save").textContent = `Guardar R${mine.length + 1}`;
+    $("btn-save").textContent = state.editing ? "Guardar cambios" : `Guardar R${mine.length + 1}`;
   }
 
   // Step 1 in big letters: how many metres of how many rows to count, and the area that makes.
@@ -624,7 +668,10 @@
     recs.forEach((r) => {
       const li = document.createElement("li");
       const obj = r.densidad ? Math.round(100 * r.pl_ha / r.densidad) + " %" : "—";
-      li.innerHTML = "<div class='rec-main'><div><b></b> · <span class='v'></span></div><div class='rec-sub'></div><div class='rec-obs'></div></div><span class='st'></span>";
+      li.innerHTML = "<div class='rec-main'><div><span class='amb'></span><b></b> · <span class='v'></span></div><div class='rec-sub'></div><div class='rec-obs'></div></div><span class='st'></span>";
+      const amb = state.ambientes.get(r.unidad_id);
+      if (amb) li.querySelector(".amb").textContent = amb;
+      else li.querySelector(".amb").remove();
       li.querySelector("b").textContent = r.unidad_nombre;
       li.querySelector(".v").textContent = `${nf0.format(r.pl_ha)} pl/ha · ${obj}`;
       li.querySelector(".rec-sub").textContent = `${when(r.tomado_at)} · ${r.contadas} pl en ${r.surcos}×${r.metros} m` +
@@ -637,15 +684,32 @@
       const done = isDone(r);
       st.textContent = done ? (BACKEND.manual ? "enviado" : "en " + W.where) : r.error ? "revisar" : "en la tablet";
       st.className = "st " + (done ? "ok" : r.error ? "err" : "");
-      if (!done) li.appendChild(button("Borrar", () => removeRec(r), true));
+      // File version: a count already sent can be corrected too, the change goes in the next file. The cloud
+      // and PC versions have no way to change a count they already have, so there only unsent ones.
+      if (!done || BACKEND.manual) {
+        const acts = document.createElement("div");
+        acts.className = "rec-acts";
+        acts.append(button("Editar", () => startEdit(r).catch((err) => toast(err.message, "error")), true),
+          button("Borrar", () => removeRec(r).catch((err) => toast(err.message, "error")), true));
+        li.appendChild(acts);
+      }
       ul.appendChild(li);
     });
   }
 
+  // A count the PC already has leaves a note (borrados) that goes in the next file, so it is deleted there too.
   async function removeRec(r) {
-    if (!window.confirm(`¿Borrar el recuento de ${r.unidad_nombre} (${r.contadas} plantas)? No se puede deshacer.`)) return;
+    if (!window.confirm(`¿Borrar el recuento de ${r.unidad_nombre} de las ${when(r.tomado_at)} (${r.contadas} plantas)?`)) return;
+    const sent = !!(r.exportado_at || r.enviado_antes);
+    if (sent) {
+      const gone = await DB.pref("borrados", []);
+      gone.push({ uuid: r.uuid, lote_id: r.lote_id, borrado_at: localISO(new Date()), exportado_at: null });
+      await DB.setPref("borrados", gone);
+    }
     await DB.del("recuentos", r.uuid);
     await DB.del("fotos", r.uuid);
+    if (state.editing && state.editing.uuid === r.uuid) endEdit();
+    toast(sent ? "Recuento borrado. La PC lo borra en el próximo envío." : "Recuento borrado.");
     await refreshPending();
     await renderRecs();
   }
@@ -712,9 +776,15 @@
     el.innerHTML = "";
     const text = (t) => el.appendChild(document.createTextNode(t));
     const cur = selectedUnit();
+    if (state.editing) {
+      el.dataset.state = "edge";
+      text(`Corrigiendo el recuento de las ${when(state.editing.tomado_at)}: cambiá lo que haga falta y guardá.`);
+      el.appendChild(button("Cancelar", endEdit, true));
+      return;
+    }
     if (state.manualUnit) {
       el.dataset.state = cur ? "core" : "none";
-      text(cur ? "Elegida a mano: queda fija hasta que elijas otra." : "Elegí la unidad.");
+      text(cur ? "Elegida a mano para este recuento: al guardar vuelve a mandar el GPS." : "Elegí la unidad.");
       if (state.pos) el.appendChild(button("Usar GPS", () => { state.manualUnit = false; state.hold = null; onPosition(state.pos); }, true));
       return;
     }
@@ -826,6 +896,7 @@
 
   async function save(ev) {
     ev.preventDefault();
+    if (state.editing) return saveEdit();
     const lot = state.lot, u = selectedUnit();
     const contadas = $("f-contadas").value, surcos = Number($("f-surcos").value), metros = Number($("f-metros").value);
     const surco = Number($("f-surco").value);
@@ -862,15 +933,91 @@
     toast(`Guardado en la tablet: ${u.nombre}, repetición ${n} · ${nf0.format(rec.pl_ha)} pl/ha`);
     clearCount();
     rememberSample();
-    // The unit stays for the next repetition (by hand: until you pick another; by GPS: see gpsMoves).
-    if (!state.manualUnit) state.hold = { id: u.id, lat: pos ? pos.lat : null, lon: pos ? pos.lon : null };
+    // Picked by hand: it counts once, then the GPS decides again (1/12: a hand-picked unit that stayed
+    // fixed took the counts of the next check). Picked by the GPS: it stays for the next repetition
+    // unless you walk into another check or away (gpsMoves).
+    state.hold = state.manualUnit ? null : { id: u.id, lat: pos ? pos.lat : null, lon: pos ? pos.lon : null };
+    state.manualUnit = false;
     await refreshPending();
     await renderRecs();
-    if (state.manualUnit) showWhere();
-    else if (state.pos) onPosition(state.pos);
+    if (state.pos) onPosition(state.pos);
     else showWhere(null);
     askBackgroundSync();
     autoSync();
+  }
+
+  // ---------------------------------------------------------- correct a count --
+  // Load a saved count into the form; saving changes it instead of adding a new one. Where and when it
+  // was taken stay; the PC gets the change in the next file (archivo) because it is pending again.
+  async function startEdit(r) {
+    state.editing = r;
+    state.manualUnit = true;
+    state.hold = null;
+    $("f-unidad").value = r.unidad_id;
+    $("f-surco").value = r.surco_m;
+    onSpacing();
+    const lot = state.lot;
+    const p = presetsOf(lot).find((x) => x.surcos === r.surcos && presetMetros(x, r.surco_m) === r.metros);
+    if (!p) { $("f-surcos").value = r.surcos; $("f-metros").value = r.metros; }
+    setPreset(p ? p.key : "otro", false);
+    $("f-contadas").value = r.contadas;
+    $("f-dobles").value = r.dobles == null ? "" : r.dobles;
+    $("f-fallas").value = r.fallas == null ? "" : r.fallas;
+    $("f-obs").value = r.obs || "";
+    $("f-estadio").value = r.estadio || "";
+    state.photo = null;
+    const foto = await DB.get("fotos", r.uuid);
+    $("f-foto-prev").hidden = !foto;
+    if (foto) $("f-foto-prev").src = URL.createObjectURL(foto.blob);
+    showWhere();
+    compute();
+    renderUnitCard();   // same unit as before: compute() does not redraw the card, and the button must say so
+    $("form").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  function endEdit() {
+    state.editing = null;
+    state.manualUnit = false;
+    clearCount();
+    setFormDefaults(state.lot).catch(() => {});
+    renderUnitCard();
+    if (state.pos) onPosition(state.pos);
+    else showWhere(null);
+  }
+
+  async function saveEdit() {
+    const r = state.editing, u = selectedUnit();
+    const contadas = $("f-contadas").value, surcos = Number($("f-surcos").value), metros = Number($("f-metros").value);
+    const surco = Number($("f-surco").value);
+    if (!u) return formError("Elegí la unidad de este recuento.");
+    if (contadas === "" || !Number.isInteger(Number(contadas)) || Number(contadas) < 0) return formError("Cargá las plantas contadas (número entero).");
+    if (!Number.isInteger(surcos) || !inRange(surcos, LIMITS.surcos)) return formError("Surcos: entre 1 y 10.");
+    if (!inRange(metros, LIMITS.metros)) return formError("Metros: entre 0,5 y 100.");
+    if (!inRange(surco, LIMITS.surco)) return formError("Distancia entre surcos: entre 0,15 y 1,2 m.");
+    const moved = u.id !== r.unidad_id;
+    Object.assign(r, {
+      unidad_id: u.id, unidad_nombre: u.nombre, densidad: u.densidad, estadio: $("f-estadio").value || null,
+      surcos, metros, surco_m: surco, contadas: Number(contadas),
+      dobles: $("f-dobles").value === "" ? null : Number($("f-dobles").value),
+      fallas: $("f-fallas").value === "" ? null : Number($("f-fallas").value),
+      obs: $("f-obs").value.trim() || null, pl_ha: plantsPerHa(Number(contadas), surcos, metros, surco),
+      // another unit: whether its GPS fell in that unit's safe core, recomputed from where it was taken
+      unidad_auto: moved ? false : r.unidad_auto,
+      en_nucleo: moved ? (r.lat != null && u.nucleo ? window.CampoMap.contains(u.nucleo, r.lat, r.lon) : null) : r.en_nucleo,
+      has_foto: r.has_foto || !!state.photo, editado_at: localISO(new Date()), error: null,
+      // pending again so the change is sent; remember it was sent once, for a later deletion (removeRec)
+      enviado_antes: r.enviado_antes || r.exportado_at || null, exportado_at: null,
+    });
+    try {
+      await DB.put("recuentos", r);
+      if (state.photo) await DB.put("fotos", { uuid: r.uuid, blob: state.photo });
+    } catch (err) {
+      return formError("No se pudo guardar en la tablet: " + err.message);
+    }
+    toast(`Recuento corregido: ${u.nombre} · ${nf0.format(r.pl_ha)} pl/ha. Va a la PC en el próximo envío.`);
+    endEdit();
+    await refreshPending();
+    await renderRecs();
   }
 
   // ------------------------------------------------------------------- sync --
@@ -1012,15 +1159,18 @@
   // importar_recuentos.bat; importing the same count twice does nothing.
   // The file the PC imports (importar_recuentos.bat): the counts with their photos. .txt because Android's
   // share sheet does not take .json files; the content is JSON all the same.
-  async function countsFile(recs, suffix) {
+  // `gone`: counts the PC has that were deleted here, sent as {uuid, borrado: true} so the PC deletes them too.
+  async function countsFile(recs, suffix, gone) {
     const out = [];
     for (const r of recs) {
       const row = {};
       SYNC.SEND_FIELDS.forEach((k) => (row[k] = r[k] === undefined ? null : r[k]));
+      row.editado_at = r.editado_at || null;   // a correction: the PC takes it if newer than what it has
       const foto = await DB.get("fotos", r.uuid);
       if (foto) row.foto_b64 = await blobToBase64(foto.blob);
       out.push(row);
     }
+    (gone || []).forEach((g) => out.push({ uuid: g.uuid, lote_id: g.lote_id, borrado: true, borrado_at: g.borrado_at }));
     const stamp = localISO(new Date()).slice(0, 16).replace("T", "_").replace(":", "");
     return new File([JSON.stringify({ tipo: "recorrida_semilla_plantada", version: 1, exportado: localISO(new Date()),
       recuentos: out })], `recuentos_recorrida_${stamp}${suffix}.txt`, { type: "text/plain" });
@@ -1037,11 +1187,13 @@
 
   async function exportToPc() {
     const all = await DB.all("recuentos");
+    const allGone = await DB.pref("borrados", []);
     let recs = all.filter((r) => !r.exportado_at);
-    const again = !recs.length;
-    if (again) recs = all;
-    if (!recs.length) { toast("Todavía no hay recuentos para enviar."); return; }
-    const file = await countsFile(recs, "");
+    let gone = allGone.filter((g) => !g.exportado_at);
+    const again = !recs.length && !gone.length;
+    if (again) { recs = all; gone = allGone; }
+    if (!recs.length && !gone.length) { toast("Todavía no hay recuentos para enviar."); return; }
+    const file = await countsFile(recs, "", gone);
     let shared = false;
     try {
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
@@ -1057,6 +1209,8 @@
       r.exportado_at = r.exportado_at || now;
       await DB.put("recuentos", r);
     }
+    gone.forEach((g) => (g.exportado_at = g.exportado_at || now));
+    if (gone.length) await DB.setPref("borrados", allGone);
     await refreshPending();
     if (state.lot && lotView()) await renderRecs();
     toast(shared ? `${recs.length} recuento(s) listos: elegí WhatsApp o Gmail y mandátelos a vos mismo.`
@@ -1069,7 +1223,7 @@
   async function backup() {
     const recs = await DB.all("recuentos");
     if (!recs.length) { toast("Todavía no hay recuentos en la tablet."); return; }
-    const file = await countsFile(recs, "_todos");
+    const file = await countsFile(recs, "_todos", await DB.pref("borrados", []));
     download(file);
     toast(`${recs.length} recuentos (con fotos) guardados en Descargas de la tablet: ${file.name}. ` +
       "Pasalo a la PC con el cable USB o subilo a OneDrive.");

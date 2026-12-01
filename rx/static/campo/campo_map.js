@@ -115,6 +115,29 @@
     return best && { lat: best[1], lon: best[0] };
   }
 
+  // ---- Alta / Media / Baja as the Rx names them (same rule as ambientes() in rx_app/campo/resumen.py) ----
+  // From the unit's own name (ALTA1-220k, Check_Alta-65k, Zona ALTA · 38k) or, for a check whose name does
+  // not say it, from the zone it sits in. Never guessed from the dose: soy Rx put more seed in poor ambientes.
+  const AMBIENTE = /(?<![a-z])(alta|media|baja)(?![a-z])/i;
+  function ambienteName(u) {
+    const m = AMBIENTE.exec(`${u.nombre} ${u.etiqueta || ""}`);
+    return m ? m[1][0].toUpperCase() + m[1].slice(1).toLowerCase() : null;
+  }
+  function ambientes(lot) {
+    const zones = lot.unidades.filter((u) => u.tipo === "zona").map((u) => [u, ambienteName(u)]).filter(([, a]) => a);
+    const out = new Map();
+    lot.unidades.forEach((u) => {
+      let found = ambienteName(u);
+      if (!found && u.tipo === "check" && zones.length) {
+        const p = place({ contorno: u.geom, unidades: [] });
+        const zone = p && zones.find(([z]) => contains(z.geom, p.lat, p.lon));
+        found = zone ? zone[1] : null;
+      }
+      out.set(u.id, found);
+    });
+    return out;
+  }
+
   // Which unit a position falls in: checks first (they sit inside the zones), then zones.
   function locate(lot, lat, lon) {
     const check = lot.unidades.find((u) => u.tipo === "check" && contains(u.geom, lat, lon));
@@ -302,5 +325,5 @@
     };
   }
 
-  window.CampoMap = { create, locate, contains, legend, place };
+  window.CampoMap = { create, locate, contains, legend, place, ambientes };
 })();

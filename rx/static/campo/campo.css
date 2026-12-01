@@ -168,6 +168,12 @@ body[data-cultivo="maiz"] .maiz-only { display: grid; }
 .av-cell.n3 { background: var(--led); color: var(--blanco); border-color: var(--led); }
 .av-cell.is-sel { outline: 2px solid var(--blanco); outline-offset: 1px; }
 .av-cell.zona { min-width: 64px; font-size: 13px; }
+/* dose × ambiente: one row per dose, one column per Alta / Media / Baja */
+.av-table { display: grid; gap: 8px; align-items: center; margin-bottom: 10px; }
+.av-head { font-size: 12px; line-height: 1.2; color: var(--tinta-suave); padding-bottom: 2px; border-bottom: 1px solid var(--linea); }
+.av-head b { font-family: var(--title); font-size: 18px; font-weight: 700; display: block; color: var(--tinta); text-transform: uppercase; }
+.rec-list .amb { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px; padding: 1px 5px; margin-right: 6px; border: 1px solid var(--led); }
+.rec-list .rec-acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 
 body[data-cultivo="maiz"] .field.maiz-only { display: flex; }
 

@@ -14,7 +14,7 @@
 // (30/11: the theme button showed, the map colours did nothing): ask the worker which version it is and, if
 // it is another one, get the new worker and reload once. Without a worker the code came from the network.
 (function () {
-  var WANT = "c4dbb7bd9fd9", KEY = "campo-recarga-" + WANT, sw = navigator.serviceWorker;
+  var WANT = "132028067812", KEY = "campo-recarga-" + WANT, sw = navigator.serviceWorker;
   if (!sw || !sw.controller || !window.MessageChannel) return;
   function ask(worker) {
     return new Promise(function (resolve) {
@@ -95,7 +95,7 @@
       <p class="hint" id="lotes-info"></p>
     </div>
     <div id="lotes"><p class="hint">Cargando lotes…</p></div>
-    <p class="hint app-version">Versión c4dbb7</p>
+    <p class="hint app-version">Versión 132028</p>
   </section>
 
   <section id="view-lote" hidden>
@@ -203,7 +203,7 @@
             <button type="button" role="tab" class="tab secondary" id="tab-recs" aria-selected="false" aria-controls="pane-recs">Recuentos <span id="recs-n"></span></button>
           </div>
           <div id="pane-avance" role="tabpanel" aria-labelledby="tab-avance">
-            <p class="hint">Una fila por densidad, una casilla por hexágono: más claro, más repeticiones. Tocá una casilla para contar ahí.</p>
+            <p class="hint">Una fila por densidad y una columna por ambiente (alta, media, baja). Cada casilla es un hexágono con sus repeticiones: más claro, más repeticiones. Tocá una casilla para contar ahí.</p>
             <div class="avance" id="avance"></div>
           </div>
           <div id="pane-recs" role="tabpanel" aria-labelledby="tab-recs" hidden>
@@ -222,7 +222,7 @@
 <script>window.CAMPO = {
   backend: {"bundle": "/campo/lotes.enc", "kind": "archivo"},
   api: "/campo/api/lotes", post: "/campo/api/recuentos",
-  sw: "/campo/sw.js", scope: "/campo/", version: "c4dbb7bd9fd9",
+  sw: "/campo/sw.js", scope: "/campo/", version: "132028067812",
   syncTag: "recuentos"
 };</script>
 <script src="/rx/static/vendor/leaflet.js"></script>
