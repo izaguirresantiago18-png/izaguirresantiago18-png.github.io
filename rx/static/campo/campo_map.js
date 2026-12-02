@@ -325,5 +325,5 @@
     };
   }
 
-  window.CampoMap = { create, locate, contains, legend, place, ambientes };
+  window.CampoMap = { create, locate, contains, legend, place, ambientes, NODATA: LOGRO.nodata };
 })();

@@ -10,7 +10,7 @@
   const CFG = window.CAMPO;
   const DB = window.CampoDB;
   const SYNC = window.CampoSync;
-  const BACKEND = window.CampoBackend.create(CFG.backend);   // the PC (tablet mode) or the cloud (Netlify)
+  const BACKEND = window.CampoBackend.create(CFG.backend);   // the cloud (Supabase), a file to share, or the PC
   const W = BACKEND.words;
   // A count is done once the other side has it: sent to the PC/cloud, or shared as a file (archivo mode).
   const isDone = (r) => (BACKEND.manual ? !!r.exportado_at : !!r.synced);
@@ -217,8 +217,9 @@
     const down = new Map((await DB.all("lotes")).map((l) => [l.id, l]));
     const recs = await refreshPending();
     const at = await DB.pref("lotes_at", null);
-    $("lotes-info").textContent = down.size
-      ? `${down.size} lotes en la tablet, listos para usar sin señal` + (at ? ` · actualizados ${when(at)}` : "") : "";
+    const inTablet = list.length ? list.filter((l) => down.has(l.id)).length : down.size;
+    $("lotes-info").textContent = inTablet
+      ? `${inTablet} lotes en la tablet, listos para usar sin señal` + (at ? ` · actualizados ${when(at)}` : "") : "";
     const lots = list.length ? list : [...down.values()].map((l) => ({ id: l.id, nombre: l.nombre, region: l.region,
       cultivo: l.cultivo, material: l.material, n_unidades: l.unidades.length, n_contadas: 0 }));
     const box = $("lotes");
@@ -239,9 +240,11 @@
     });
   }
 
+  // Units with counts, the same as inside the lot (countsByUnit): this tablet's and the ones the PC had.
   function lotCard(l, downloaded, recs) {
     const local = new Set(recs.filter((r) => r.lote_id === l.id).map((r) => r.unidad_id));
-    const counted = Math.max(l.n_contadas || 0, local.size);
+    const counted = downloaded ? downloaded.unidades.filter((u) => (u.n || 0) > 0 || local.has(u.id)).length
+      : Math.max(l.n_contadas || 0, local.size);
     const card = document.createElement("div");
     card.className = "lot-card" + (downloaded ? " is-down" : "");
     card.dataset.cultivo = l.cultivo;
@@ -347,7 +350,8 @@
     });
   }
 
-  function renderLegend(lot) {
+  // keepFold: redrawn after the counts load or change; the legend stays as the user left it (open or folded).
+  function renderLegend(lot, keepFold) {
     const box = $("legend");
     box.innerHTML = "";
     const row = (swatchClass, colour, text) => {
@@ -363,11 +367,17 @@
     };
     const rows = window.CampoMap.legend(lot, state.mapMode);
     rows.forEach((r) => row("fill", r.colour, r.text));
+    if (state.mapMode === "logro") {   // counted elsewhere (the PC has it): no mean here to colour it with
+      const mine = new Set((state.recs || []).map((r) => r.unidad_id));
+      if (lot.unidades.some((u) => ((state.counts || {})[u.id] || 0) > 0 && !mine.has(u.id))) {
+        row("fill", window.CampoMap.NODATA, "Contado desde otra tablet (el dato está en la PC)");
+      }
+    }
     // A lot with many doses would push the count card off the screen: then the legend starts folded.
     const many = rows.length > LEGEND_OPEN_MAX;
     $("legend-sum").textContent = state.mapMode === "logro" ? "Referencias: logro del recuento"
       : `Referencias: ${rows.length} dosis` + (many ? " (tocá para ver)" : "");
-    $("legend-box").open = !many;
+    if (!keepFold) $("legend-box").open = !many;
     if (lot.unidades.some((u) => u.tipo === "check")) row("hex", null, "Check: punteado = sin contar, borde blanco = contado; la línea fina de adentro es el núcleo seguro");
     row("sel", null, "La unidad donde estás contando");
     row("me", null, "Vos (el círculo es la precisión del GPS)");
@@ -607,6 +617,13 @@
     next.className = "rep next";
     next.textContent = `R${mine.length + 1} …`;
     reps.appendChild(next);
+    const elsewhere = ((state.counts || {})[u.id] || 0) - mine.length;
+    if (elsewhere > 0) {   // counted from another tablet, or before this one was reinstalled: the PC has them
+      const note = document.createElement("span");
+      note.className = "u-stats";
+      note.textContent = `${elsewhere} recuento${elsewhere === 1 ? "" : "s"} más en la PC (no están en esta tablet)`;
+      reps.appendChild(note);
+    }
     if (mine.length) {
       const vals = mine.map((r) => r.pl_ha), m = mean(vals), c = cv(vals);
       const stats = document.createElement("span");
@@ -661,6 +678,7 @@
       if (m != null) means[u.id] = m;
     });
     state.map.paintCounts(lot, counts, means);
+    renderLegend(lot, true);   // the "counted elsewhere" row depends on this lot's counts
     $("recs-n").textContent = recs.length ? `(${recs.length})` : "";
     renderAvance(lot, recs, counts);
     renderUnitCard();
@@ -675,7 +693,7 @@
       else li.querySelector(".amb").remove();
       li.querySelector("b").textContent = r.unidad_nombre;
       li.querySelector(".v").textContent = `${nf0.format(r.pl_ha)} pl/ha · ${obj}`;
-      li.querySelector(".rec-sub").textContent = `${when(r.tomado_at)} · ${r.contadas} pl en ${r.surcos}×${r.metros} m` +
+      li.querySelector(".rec-sub").textContent = `${when(r.tomado_at)} · ${r.contadas} pl en ${r.surcos}×${String(r.metros).replace(".", ",")} m` +
         (r.estadio ? " · " + r.estadio : "") + (r.has_foto ? " · foto" : "") + (r.lat == null ? " · sin GPS" : "") +
         (r.error ? " · " + r.error : "");
       const obs = li.querySelector(".rec-obs");
