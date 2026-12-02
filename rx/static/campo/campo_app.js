@@ -118,7 +118,7 @@
   }
 
   function setMapMode(mode) {
-    state.mapMode = mode === "logro" ? "logro" : "dosis";
+    state.mapMode = ["logro", "material"].includes(mode) ? mode : "dosis";
     localSet("campo-mapa", state.mapMode);
     document.querySelectorAll(".map-mode [data-modo]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.modo === state.mapMode)));
     if (state.map) state.map.setMode(state.mapMode);
@@ -365,6 +365,12 @@
       div.append(sw, span);
       box.appendChild(div);
     };
+    // "Híbrido" only exists for lots that mix hybrids; elsewhere the saved choice falls back to the dose.
+    const mixed = window.CampoMap.hasMaterials(lot);
+    const shown = state.mapMode === "material" && !mixed ? "dosis" : state.mapMode;
+    const btnMat = document.querySelector('.map-mode [data-modo="material"]');
+    if (btnMat) btnMat.hidden = !mixed;
+    document.querySelectorAll(".map-mode [data-modo]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.modo === shown)));
     const rows = window.CampoMap.legend(lot, state.mapMode);
     rows.forEach((r) => row("fill", r.colour, r.text));
     if (state.mapMode === "logro") {   // counted elsewhere (the PC has it): no mean here to colour it with
@@ -375,8 +381,8 @@
     }
     // A lot with many doses would push the count card off the screen: then the legend starts folded.
     const many = rows.length > LEGEND_OPEN_MAX;
-    $("legend-sum").textContent = state.mapMode === "logro" ? "Referencias: logro del recuento"
-      : `Referencias: ${rows.length} dosis` + (many ? " (tocá para ver)" : "");
+    $("legend-sum").textContent = shown === "logro" ? "Referencias: logro del recuento"
+      : `Referencias: ${rows.length} ${shown === "material" ? "híbridos" : "dosis"}` + (many ? " (tocá para ver)" : "");
     if (!keepFold) $("legend-box").open = !many;
     if (lot.unidades.some((u) => u.tipo === "check")) row("hex", null, "Check: punteado = sin contar, borde blanco = contado; la línea fina de adentro es el núcleo seguro");
     row("sel", null, "La unidad donde estás contando");

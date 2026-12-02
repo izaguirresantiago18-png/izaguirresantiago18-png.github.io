@@ -4,6 +4,8 @@
 //   - "dosis": one sequential scale (yellow → green → blue) over every density of the lot, checks and zones
 //     alike, so a check reads against the zone around it. Not red → green: a low dose is a decision, not a
 //     failure, and red/green is the pair colour-blind users confuse.
+//   - "material": lots that mix hybrids (TESTA Campo Largo, from the seeding log) colour each unit by its
+//     hybrid, loud on purpose so a strip is told from its neighbour on the satellite image.
 //   - "logro": the counted units against their target (red < 85 %, yellow 85-95 %, green >= 95 %), grey when
 //     not counted yet. Here red does mean "something to look at".
 // Tapping a unit shows its dose and lets the user count there without GPS.
@@ -18,6 +20,13 @@
   const DOSE_COLORS = ["#d73027", "#fc8d59", "#fee08b", "#91cf60", "#1a9850"];
   const LOGRO = { none: "#8c8c8c", low: "#d73027", mid: "#fee08b", ok: "#1a9850", nodata: "#cfcfcf" };
   const LOGRO_LOW = 0.85, LOGRO_OK = 0.95;   // same cut points as the legend text
+  // Saturated so they pop on the satellite image; none is the blue of SELECTED. The competitor in violet.
+  const MATERIAL_COLORS = {
+    "ST 9939": "#ff2d95", "ST 9937": "#ffd400", "ST 9741": "#a6ff00", "ST 9833": "#ff7a00",
+    "DK 73-73": "#9d4dff", "MEZCLA": "#ffffff",
+    "Con grafito": "#00e5d4", "Sin grafito": "#008c84", "Test": "#bdbdbd", "Fecha 1": "#ff9ecb",
+  };
+  const MATERIAL_SPARE = ["#00ffa3", "#ff4d4d", "#ffe08a", "#7ad7ff", "#e0b3ff"];
   const SELECTED = "#1a8cff";                 // the "you" colour (--yo in campo.css): where you are counting
   const nf0 = new Intl.NumberFormat("es-AR", { maximumFractionDigits: 0 });
   const nf2 = new Intl.NumberFormat("es-AR", { maximumFractionDigits: 2 });
@@ -168,6 +177,21 @@
     return { doses, of: (d) => colour.get(d) || along(0.5) };
   }
 
+  // The hybrids of a lot, in a fixed order (Stine first, then the rest): two or more turn the "material"
+  // colouring on. Units without one (a single-hybrid Rx) keep the dose colour there.
+  function materials(lot) {
+    const set = [...new Set(lot.unidades.map((u) => u.material).filter(Boolean))];
+    return set.sort((a, b) => (/^ST /.test(b) - /^ST /.test(a)) || a.localeCompare(b, "es"));
+  }
+  function hasMaterials(lot) { return materials(lot).length > 1; }
+  function materialScale(lot) {
+    const colour = new Map();
+    let spare = 0;
+    materials(lot).forEach((m) => colour.set(m, MATERIAL_COLORS[m] || MATERIAL_SPARE[spare++ % MATERIAL_SPARE.length]));
+    return { materials: materials(lot), of: (m) => colour.get(m) || "#cfcfcf" };
+  }
+  function short(material) { return (material || "").replace(/^ST /, ""); }
+
   function logroColour(ratio) {
     if (ratio == null) return LOGRO.nodata;
     return ratio < LOGRO_LOW ? LOGRO.low : ratio < LOGRO_OK ? LOGRO.mid : LOGRO.ok;
@@ -182,6 +206,15 @@
         { colour: LOGRO.mid, text: "Del 85 al 95 %" },
         { colour: LOGRO.ok, text: "95 % o más" },
       ];
+    }
+    if (mode === "material" && hasMaterials(lot)) {
+      const ms = materialScale(lot);
+      return ms.materials.map((m) => {
+        const units = lot.unidades.filter((u) => u.material === m);
+        const doses = [...new Set(units.map((u) => u.densidad))].sort((a, b) => a - b).map(kilo).join(", ");
+        const ha = units.reduce((s, u) => s + u.ha, 0);
+        return { colour: ms.of(m), text: `${m} · ${units.length} franja${units.length === 1 ? "" : "s"} · ${doses} · ${nf2.format(ha)} ha` };
+      });
     }
     const scale = doseScale(lot);
     return scale.doses.map((d) => {
@@ -264,6 +297,9 @@
         const m = view.means[u.id];
         fill = n ? logroColour(m != null ? m / u.densidad : null) : LOGRO.none;
         fillOpacity = n ? 0.8 : (check ? 0.35 : 0.2);
+      } else if (view.mode === "material" && u.material) {
+        fill = view.materialScale.of(u.material);
+        fillOpacity = 0.85;
       } else {
         fill = scale.of(u.densidad);
         fillOpacity = check ? 0.75 : 0.35;
@@ -278,6 +314,7 @@
     function labelText(u) {
       const n = view.counts[u.id] || 0, m = view.means[u.id];
       if (view.mode === "logro") return n ? (m != null ? Math.round(100 * m / u.densidad) + " %" : "✓") : kilo(u.densidad);
+      if (view.mode === "material" && u.material) return `${short(u.material)} ${kilo(u.densidad)}` + (n ? ` · ${n}` : "");
       return kilo(u.densidad) + (n ? ` · ${n}` : "");
     }
 
@@ -286,6 +323,7 @@
       view.counts = counts || {};
       view.means = means || {};
       const scale = doseScale(lot);
+      view.materialScale = materialScale(lot);
       lot.unidades.forEach((u) => {
         const layer = unitLayers.get(u.id);
         if (layer) layer.setStyle(unitStyle(u, scale));
@@ -321,7 +359,7 @@
 
     return {
       draw, paintCounts, setMe,
-      setMode: (mode) => { view.mode = mode === "logro" ? "logro" : "dosis"; repaint(); },
+      setMode: (mode) => { view.mode = ["logro", "material"].includes(mode) ? mode : "dosis"; repaint(); },
       select: (id) => { if (view.selected !== id) { view.selected = id == null ? null : id; repaint(); } },
       fit: () => { if (bounds) { map.fitBounds(bounds, { padding: [8, 8] }); showLabels(); } },
       center: () => me && map.setView(me.getLatLng(), Math.max(map.getZoom(), 17)),
@@ -329,5 +367,5 @@
     };
   }
 
-  window.CampoMap = { create, locate, contains, legend, place, ambientes, NODATA: LOGRO.nodata };
+  window.CampoMap = { create, locate, contains, legend, place, ambientes, hasMaterials, NODATA: LOGRO.nodata };
 })();
