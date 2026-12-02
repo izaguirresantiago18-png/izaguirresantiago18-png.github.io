@@ -156,15 +156,16 @@
     const all = await DB.all("recuentos");
     const left = all.filter((r) => !isDone(r));
     const rejected = left.filter((r) => r.error).length;
+    // deletions of counts already sent wait too (file: next file; cloud: deleteCount)
+    const gone = BACKEND.manual || BACKEND.deleteCount
+      ? (await DB.pref("borrados", [])).filter((g) => (BACKEND.manual ? !g.exportado_at : !g.synced)).length : 0;
+    const n = left.length + gone;
     const el = $("pending");
-    el.dataset.n = left.length;
-    el.textContent = left.length ? `${left.length} sin enviar` + (rejected ? ` (${rejected} a revisar)` : "") : W.done;
-    // File version: the button itself says how many are waiting (deletions of sent counts too).
+    el.dataset.n = n;
+    el.textContent = n ? `${n} sin enviar` + (rejected ? ` (${rejected} a revisar)` : "") : W.done;
+    // File version: the button itself says how many are waiting.
     el.hidden = !!BACKEND.manual;
-    if (BACKEND.manual) {
-      const n = left.length + (await DB.pref("borrados", [])).filter((g) => !g.exportado_at).length;
-      $("btn-sync").textContent = n ? `Enviar a la PC (${n})` : "Enviar a la PC";
-    }
+    if (BACKEND.manual) $("btn-sync").textContent = n ? `Enviar a la PC (${n})` : "Enviar a la PC";
     return all;
   }
 
@@ -684,9 +685,9 @@
       const done = isDone(r);
       st.textContent = done ? (BACKEND.manual ? "enviado" : "en " + W.where) : r.error ? "revisar" : "en la tablet";
       st.className = "st " + (done ? "ok" : r.error ? "err" : "");
-      // File version: a count already sent can be corrected too, the change goes in the next file. The cloud
-      // and PC versions have no way to change a count they already have, so there only unsent ones.
-      if (!done || BACKEND.manual) {
+      // A count already sent can be corrected or deleted where the other side takes the change: the file
+      // version (next file) and the cloud (deleteCount). The PC-by-WiFi version only before it is sent.
+      if (!done || BACKEND.manual || BACKEND.deleteCount) {
         const acts = document.createElement("div");
         acts.className = "rec-acts";
         acts.append(button("Editar", () => startEdit(r).catch((err) => toast(err.message, "error")), true),
@@ -700,18 +701,21 @@
   // A count the PC already has leaves a note (borrados) that goes in the next file, so it is deleted there too.
   async function removeRec(r) {
     if (!window.confirm(`¿Borrar el recuento de ${r.unidad_nombre} de las ${when(r.tomado_at)} (${r.contadas} plantas)?`)) return;
-    const sent = !!(r.exportado_at || r.enviado_antes);
+    const sent = !!(r.exportado_at || r.enviado_antes || r.synced);
     if (sent) {
       const gone = await DB.pref("borrados", []);
-      gone.push({ uuid: r.uuid, lote_id: r.lote_id, borrado_at: localISO(new Date()), exportado_at: null });
+      gone.push({ uuid: r.uuid, lote_id: r.lote_id, borrado_at: localISO(new Date()), exportado_at: null, synced: false });
       await DB.setPref("borrados", gone);
     }
     await DB.del("recuentos", r.uuid);
     await DB.del("fotos", r.uuid);
     if (state.editing && state.editing.uuid === r.uuid) endEdit();
-    toast(sent ? "Recuento borrado. La PC lo borra en el próximo envío." : "Recuento borrado.");
+    toast(!sent ? "Recuento borrado." : BACKEND.manual ? "Recuento borrado. La PC lo borra en el próximo envío."
+      : `Recuento borrado. Se borra en ${W.where} cuando haya señal.`);
     await refreshPending();
     await renderRecs();
+    askBackgroundSync();
+    autoSync();
   }
 
   // -------------------------------------------------------------------- GPS --
@@ -1006,7 +1010,7 @@
       en_nucleo: moved ? (r.lat != null && u.nucleo ? window.CampoMap.contains(u.nucleo, r.lat, r.lon) : null) : r.en_nucleo,
       has_foto: r.has_foto || !!state.photo, editado_at: localISO(new Date()), error: null,
       // pending again so the change is sent; remember it was sent once, for a later deletion (removeRec)
-      enviado_antes: r.enviado_antes || r.exportado_at || null, exportado_at: null,
+      enviado_antes: r.enviado_antes || r.exportado_at || (r.synced ? "nube" : null), exportado_at: null, synced: false,
     });
     try {
       await DB.put("recuentos", r);
@@ -1014,10 +1018,13 @@
     } catch (err) {
       return formError("No se pudo guardar en la tablet: " + err.message);
     }
-    toast(`Recuento corregido: ${u.nombre} · ${nf0.format(r.pl_ha)} pl/ha. Va a la PC en el próximo envío.`);
+    toast(`Recuento corregido: ${u.nombre} · ${nf0.format(r.pl_ha)} pl/ha.` +
+      (BACKEND.manual ? " Va a la PC en el próximo envío." : ` Se envía a ${W.where} cuando haya señal.`));
     endEdit();
     await refreshPending();
     await renderRecs();
+    askBackgroundSync();
+    autoSync();
   }
 
   // ------------------------------------------------------------------- sync --
@@ -1165,7 +1172,6 @@
     for (const r of recs) {
       const row = {};
       SYNC.SEND_FIELDS.forEach((k) => (row[k] = r[k] === undefined ? null : r[k]));
-      row.editado_at = r.editado_at || null;   // a correction: the PC takes it if newer than what it has
       const foto = await DB.get("fotos", r.uuid);
       if (foto) row.foto_b64 = await blobToBase64(foto.blob);
       out.push(row);

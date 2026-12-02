@@ -156,8 +156,8 @@
           let foto = null;
           if (photo) {
             foto = `recorrida-fotos/${datos.uuid}.jpg`;
-            const up = await call(`/storage/v1/object/${foto}`, {
-              method: "POST", headers: { "Content-Type": "image/jpeg" }, body: photo,
+            const up = await call(`/storage/v1/object/${foto}`, {   // x-upsert: a corrected count may bring a new photo
+              method: "POST", headers: { "Content-Type": "image/jpeg", "x-upsert": "true" }, body: photo,
             });
             const dup = !up.ok && /duplicate|already exists/i.test(await up.clone().text());
             if (!up.ok && !dup) {
@@ -165,10 +165,12 @@
               return { status: "rejected", message: "La foto no se pudo subir: " + await errorText(up, "error " + up.status) };
             }
           }
+          // Upsert: a correction overwrites what the cloud has (merge-duplicates on the uuid). Without a new
+          // photo the field is left out, so a correction keeps the photo already up (the tablet frees it).
           const res = await call("/rest/v1/recorrida_recuento", {
             method: "POST",
-            headers: { "Content-Type": "application/json", Prefer: "return=minimal,resolution=ignore-duplicates" },
-            body: JSON.stringify(Object.assign({}, datos, { foto })),
+            headers: { "Content-Type": "application/json", Prefer: "return=minimal,resolution=merge-duplicates" },
+            body: JSON.stringify(Object.assign({}, datos, foto ? { foto } : {})),
           });
           if (res.ok || res.status === 409) return { status: "ok" };   // 409: already there
           if (res.status >= 500) return { status: "unreachable" };
@@ -177,6 +179,20 @@
             return { status: "rejected", message: "Tu usuario no está habilitado para cargar recuentos" };
           }
           return { status: "rejected", message: msg };
+        } catch (err) {
+          return status(err);
+        }
+      },
+      // A count deleted in the tablet after it was sent: the row stays with borrado_at; the PC drops it.
+      async deleteCount(uuid) {
+        try {
+          const res = await call(`/rest/v1/recorrida_recuento?uuid=eq.${encodeURIComponent(uuid)}`, {
+            method: "PATCH", headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
+            body: JSON.stringify({ borrado_at: new Date().toISOString() }),
+          });
+          if (res.ok) return { status: "ok" };
+          if (res.status >= 500) return { status: "unreachable" };
+          return { status: "rejected", message: await errorText(res, "error " + res.status) };
         } catch (err) {
           return status(err);
         }

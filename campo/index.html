@@ -14,7 +14,7 @@
 // (30/11: the theme button showed, the map colours did nothing): ask the worker which version it is and, if
 // it is another one, get the new worker and reload once. Without a worker the code came from the network.
 (function () {
-  var WANT = "e52d5e3e588a", KEY = "campo-recarga-" + WANT, sw = navigator.serviceWorker;
+  var WANT = "4787c83346b8", KEY = "campo-recarga-" + WANT, sw = navigator.serviceWorker;
   if (!sw || !sw.controller || !window.MessageChannel) return;
   function ask(worker) {
     return new Promise(function (resolve) {
@@ -95,7 +95,7 @@
       <p class="hint" id="lotes-info"></p>
     </div>
     <div id="lotes"><p class="hint">Cargando lotes…</p></div>
-    <p class="hint app-version">Versión e52d5e</p>
+    <p class="hint app-version">Versión 4787c8</p>
   </section>
 
   <section id="view-lote" hidden>
@@ -220,9 +220,9 @@
 </main>
 <noscript><p class="msg msg-error">La recorrida necesita JavaScript activado en Chrome.</p></noscript>
 <script>window.CAMPO = {
-  backend: {"bundle": "/campo/lotes.enc", "kind": "archivo"},
+  backend: {"anonKey": "sb_publishable_I8HZTXeDp6CsHunMeThAig_gbRfJdHW", "campana": "26-27", "kind": "nube", "url": "https://uvqmghntoklecpacjygx.supabase.co"},
   api: "/campo/api/lotes", post: "/campo/api/recuentos",
-  sw: "/campo/sw.js", scope: "/campo/", version: "e52d5e3e588a",
+  sw: "/campo/sw.js", scope: "/campo/", version: "4787c83346b8",
   syncTag: "recuentos"
 };</script>
 <script src="/rx/static/vendor/leaflet.js"></script>

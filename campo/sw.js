@@ -4,11 +4,11 @@
 // 2. Background sync: when Chrome sees signal again it wakes this worker, which sends the pending counts
 //    to the PC even if the app is closed (campo_sync.js, shared with the page).
 "use strict";
-const VERSION = "e52d5e3e588a";
+const VERSION = "4787c83346b8";
 const CACHE = "campo-" + VERSION;
 const APP_URL = "/campo/";
 const ASSETS = ["/rx/static/rx.css", "/rx/static/vendor/leaflet.css", "/rx/static/vendor/leaflet.js", "/rx/static/campo/campo_db.js", "/rx/static/campo/campo_backend.js", "/rx/static/campo/campo_sync.js", "/rx/static/campo/campo_map.js", "/rx/static/campo/campo_app.js", "/rx/static/campo/campo.css", "/rx/static/logo_stine_agronomia.png", "/rx/static/fonts/Raleway-Regular.woff2", "/rx/static/fonts/Raleway-SemiBold.woff2", "/rx/static/fonts/Raleway-Bold.woff2"];
-const BACKEND_CFG = {"bundle": "/campo/lotes.enc", "kind": "archivo"};
+const BACKEND_CFG = {"anonKey": "sb_publishable_I8HZTXeDp6CsHunMeThAig_gbRfJdHW", "campana": "26-27", "kind": "nube", "url": "https://uvqmghntoklecpacjygx.supabase.co"};
 const SYNC_TAG = "recuentos";
 const NETWORK_WAIT_MS = 4000;   // weak signal in the field: do not hang, fall back to the cache
 

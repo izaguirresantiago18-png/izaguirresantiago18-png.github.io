@@ -7,7 +7,8 @@
 (function () {
   "use strict";
   const SEND_FIELDS = ["uuid", "lote_id", "unidad_id", "momento", "estadio", "surcos", "metros", "surco_m",
-    "contadas", "dobles", "fallas", "lat", "lon", "precision_m", "unidad_auto", "en_nucleo", "obs", "tomado_at"];
+    "contadas", "dobles", "fallas", "lat", "lon", "precision_m", "unidad_auto", "en_nucleo", "obs", "tomado_at",
+    "editado_at"];   // a correction made in the tablet: the other side takes it if newer than what it has
   let running = null;
 
   // Counts not yet sent. A count the backend refused (bad data) waits for the user unless `retryRejected`.
@@ -35,6 +36,19 @@
       }
       await DB.put("recuentos", r);
       if (r.synced && foto) await DB.del("fotos", r.uuid);   // it is safe on the other side; free the tablet
+    }
+    if (!stop && backend.deleteCount) {   // counts deleted in the tablet after they were sent (campo_app removeRec)
+      const gone = await DB.pref("borrados", []);
+      let touched = false;
+      for (const g of gone.filter((x) => !x.synced)) {
+        const res = await backend.deleteCount(g.uuid);
+        if (res.status === "unreachable") { stop = "unreachable"; break; }
+        if (res.status === "auth") { stop = "unpaired"; message = res.message; break; }
+        g.synced = true;   // refused: retrying cannot change it, so it does not wait forever
+        touched = true;
+        if (res.status === "ok") sent++; else bad++;
+      }
+      if (touched) await DB.setPref("borrados", gone);
     }
     const left = (await DB.all("recuentos")).filter((r) => !r.synced).length;
     return { sent, bad, stop, message, left };
