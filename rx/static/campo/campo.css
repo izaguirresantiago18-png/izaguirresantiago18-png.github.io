@@ -2,7 +2,9 @@
    targets (gloves, sun) and a map + panel layout that stacks in portrait. */
 body.campo { font-size: 16px; }
 .campo-bar { gap: 12px; padding: 8px 16px; position: sticky; top: 0; z-index: 1100; background: var(--fondo); }   /* above Leaflet's controls (1000) */
-.campo-bar .brand { font-size: 22px; }
+.campo-bar .brand { font-size: 22px; gap: 8px; }
+/* the program's logo brings its own dark chip, so it reads on both backgrounds */
+.brand img.logo-sp { background: none; padding: 0; }
 .campo-bar button { font-size: 18px; padding: 8px 14px; }
 .net { margin-left: auto; font-size: 13px; padding: 4px 10px; border: 1px solid var(--linea); color: var(--tinta-suave); white-space: nowrap; }
 .net[data-state="online"] { border-color: var(--led); color: var(--tinta); }
@@ -74,10 +76,13 @@ body[data-cultivo="maiz"] .maiz-only { display: grid; }
 /* density on each hexagon: text only, so the hexagon and its lit/unlit fill stay visible under it */
 #cmap .leaflet-tooltip.unit-label { background: transparent; border: 0; box-shadow: none; padding: 0; color: #fff; font-size: 12px; font-weight: 700; text-shadow: 0 0 2px #000, 0 0 4px #000, 0 0 6px #000; }
 #cmap .leaflet-tooltip.unit-label::before { display: none; }
-.me-dot { width: 18px; height: 18px; border-radius: 50%; background: var(--coral); border: 3px solid #fff; box-shadow: 0 0 10px var(--coral); }
+/* "you": blue like the Maps dot, outside the red-to-green map scales */
+:root { --yo: #1a8cff; }
+.me-dot { width: 18px; height: 18px; border-radius: 50%; background: var(--yo); border: 3px solid #fff; box-shadow: 0 0 10px var(--yo); }
 
 @media (max-width: 900px) {
-  .campo-split { grid-template-columns: 1fr; }
+  /* minmax(0, …): a plain 1fr grows to its widest content and the map spilled off a 375 px phone */
+  .campo-split { grid-template-columns: minmax(0, 1fr); }
   .map-col { position: static; }
   #cmap { height: 48vh; min-height: 300px; }
   .lote-head { grid-template-columns: auto 1fr; }
@@ -92,7 +97,7 @@ body[data-cultivo="maiz"] .maiz-only { display: grid; }
 .lg-row { display: flex; align-items: center; gap: 10px; }
 .sw { flex: none; display: inline-block; width: 22px; height: 14px; border: 1px solid var(--linea); }
 .sw.hex { width: 16px; height: 16px; background: transparent; border: 2px solid #fff; clip-path: polygon(25% 5%, 75% 5%, 100% 50%, 75% 95%, 25% 95%, 0 50%); }
-.sw.me { width: 14px; height: 14px; border-radius: 50%; background: var(--coral); border: 2px solid #fff; }
+.sw.me { width: 14px; height: 14px; border-radius: 50%; background: var(--yo); border: 2px solid #fff; }
 .unit-pop { display: flex; flex-direction: column; gap: 4px; min-width: 180px; font-family: var(--body); color: #231F20; }
 .unit-pop b { font-size: 15px; }
 .unit-pop .pop-sub { font-size: 13px; }
@@ -189,7 +194,7 @@ body[data-cultivo="maiz"] .field.maiz-only { display: flex; }
 .map-mode button { font-family: var(--body); font-size: 14px; font-weight: 600; text-transform: none; letter-spacing: 0; padding: 6px 10px; }
 .map-mode button[aria-pressed="true"] { background: var(--led); border-color: var(--led); color: var(--blanco); }
 .sw.fill { border-color: var(--linea); }
-.sw.sel { background: transparent; border: 3px solid #FF6969; }
+.sw.sel { background: transparent; border: 3px solid var(--yo); }
 .tema-btn { font-family: var(--body); min-width: 46px; }
 
 /* white background for full sun; the map keeps more of the satellite image */

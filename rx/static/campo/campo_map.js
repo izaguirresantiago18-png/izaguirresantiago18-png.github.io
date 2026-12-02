@@ -13,10 +13,12 @@
   const LABEL_MIN_PX = 24;   // a check label needs about this much room on screen to be readable
   const EARTH_M = 40075016.686;
   // Viridis without its darkest end, which disappears on the dimmed satellite image.
-  const DOSE_COLORS = ["#fde725", "#90d743", "#35b779", "#21918c", "#31688e"];
+  // Red (poor ambiente) -> green (good ambiente), chosen in the field on 2/12: it reads on the satellite image
+  // where the old yellow-to-blue scale blended into the green crop.
+  const DOSE_COLORS = ["#d73027", "#fc8d59", "#fee08b", "#91cf60", "#1a9850"];
   const LOGRO = { none: "#8c8c8c", low: "#d73027", mid: "#fee08b", ok: "#1a9850", nodata: "#cfcfcf" };
   const LOGRO_LOW = 0.85, LOGRO_OK = 0.95;   // same cut points as the legend text
-  const SELECTED = "#FF6969";                 // the "you" colour: where you are counting
+  const SELECTED = "#1a8cff";                 // the "you" colour (--yo in campo.css): where you are counting
   const nf0 = new Intl.NumberFormat("es-AR", { maximumFractionDigits: 0 });
   const nf2 = new Intl.NumberFormat("es-AR", { maximumFractionDigits: 2 });
 
@@ -156,11 +158,13 @@
     return "#" + a.map((c, k) => Math.round(c + (b[k] - c) * f).toString(16).padStart(2, "0")).join("");
   }
 
-  // Every density of the lot gets its own colour, evenly spread by rank (lowest = yellow, highest = blue):
-  // by rank, not by value, so two close doses never end up with the same colour.
+  // Every density of the lot gets its own colour, evenly spread by rank: by rank, not by value, so two close
+  // doses never end up with the same colour. Red sits where the poor ambiente usually is: the lowest dose in
+  // maize, the highest in soy (soy Rx put more seed in poor ambientes). The legend names every dose.
   function doseScale(lot) {
     const doses = [...new Set(lot.unidades.map((u) => u.densidad))].sort((a, b) => a - b);
-    const colour = new Map(doses.map((d, i) => [d, along(doses.length === 1 ? 0.5 : i / (doses.length - 1))]));
+    const redFirst = lot.cultivo === "maiz" ? doses : [...doses].reverse();
+    const colour = new Map(redFirst.map((d, i) => [d, along(doses.length === 1 ? 0.5 : i / (doses.length - 1))]));
     return { doses, of: (d) => colour.get(d) || along(0.5) };
   }
 
@@ -308,7 +312,7 @@
       if (!me) {
         me = L.marker(ll, { pane: "me", interactive: false, keyboard: false,
           icon: L.divIcon({ className: "", html: '<div class="me-dot"></div>', iconSize: [18, 18], iconAnchor: [9, 9] }) }).addTo(map);
-        accuracy = L.circle(ll, { pane: "me", radius: acc || 0, color: "#FF6969", weight: 1, fillOpacity: 0.08, interactive: false }).addTo(map);
+        accuracy = L.circle(ll, { pane: "me", radius: acc || 0, color: SELECTED, weight: 1, fillOpacity: 0.08, interactive: false }).addTo(map);
       } else {
         me.setLatLng(ll);
         accuracy.setLatLng(ll).setRadius(acc || 0);
