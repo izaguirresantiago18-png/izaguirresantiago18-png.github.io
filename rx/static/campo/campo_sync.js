@@ -50,8 +50,50 @@
       }
       if (touched) await DB.setPref("borrados", gone);
     }
+    let applied = 0;
+    if (!stop && backend.changes) {
+      try {
+        applied = await pull(backend);
+      } catch (err) {
+        // out of reach or no session: the corrections come down in the next round
+      }
+    }
     const left = (await DB.all("recuentos")).filter((r) => !r.synced).length;
-    return { sent, bad, stop, message, left };
+    return { sent, bad, stop, message, left, applied };
+  }
+
+  const PULLED = ["unidad_id", "estadio", "surcos", "metros", "surco_m", "contadas", "dobles", "fallas", "obs",
+    "unidad_auto", "en_nucleo"];
+
+  // Corrections made elsewhere (the PC corrects in the cloud, 1/12): applied to the counts this tablet already
+  // sent, so it shows what the PC has. A count still waiting to go up keeps the tablet's version (its change
+  // is newer); an older correction never overwrites a newer one.
+  async function pull(backend) {
+    const DB = self.CampoDB;
+    let applied = 0;
+    const lots = new Map();
+    for (const c of await backend.changes()) {
+      const r = await DB.get("recuentos", c.uuid);
+      if (!r || !r.synced) continue;
+      if (c.borrado_at) {
+        await DB.del("recuentos", c.uuid);
+        await DB.del("fotos", c.uuid);
+        applied++;
+        continue;
+      }
+      if (!c.editado_at || (r.editado_at && new Date(r.editado_at) >= new Date(c.editado_at))) continue;
+      PULLED.forEach((k) => (r[k] = c[k] === undefined ? r[k] : c[k]));
+      r.editado_at = c.editado_at;
+      const area = r.surcos * r.metros * r.surco_m;
+      r.pl_ha = area > 0 ? r.contadas / area * 10000 : r.pl_ha;
+      if (!lots.has(r.lote_id)) lots.set(r.lote_id, await DB.get("lotes", r.lote_id));
+      const lot = lots.get(r.lote_id);
+      const u = lot && lot.unidades.find((x) => x.id === r.unidad_id);
+      if (u) { r.unidad_nombre = u.nombre; r.densidad = u.densidad; }
+      await DB.put("recuentos", r);
+      applied++;
+    }
+    return applied;
   }
 
   // One round at a time per page or worker. Returns {sent, bad, stop, message, left}; stop is null,

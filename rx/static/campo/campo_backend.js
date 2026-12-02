@@ -183,6 +183,12 @@
           return status(err);
         }
       },
+      // Corrections made elsewhere (the PC writes them in the cloud): this user's counts with editado_at
+      // or borrado_at, so the tablet shows what the PC has (campo_sync pull).
+      async changes() {
+        return rows("/rest/v1/recorrida_recuento?select=uuid,lote_id,unidad_id,estadio,surcos,metros,surco_m,contadas," +
+          "dobles,fallas,obs,unidad_auto,en_nucleo,editado_at,borrado_at&or=(editado_at.not.is.null,borrado_at.not.is.null)");
+      },
       // A count deleted in the tablet after it was sent: the row stays with borrado_at; the PC drops it.
       async deleteCount(uuid) {
         try {

@@ -4,7 +4,7 @@
 // 2. Background sync: when Chrome sees signal again it wakes this worker, which sends the pending counts
 //    to the PC even if the app is closed (campo_sync.js, shared with the page).
 "use strict";
-const VERSION = "4787c83346b8";
+const VERSION = "e2cb04c4b49b";
 const CACHE = "campo-" + VERSION;
 const APP_URL = "/campo/";
 const ASSETS = ["/rx/static/rx.css", "/rx/static/vendor/leaflet.css", "/rx/static/vendor/leaflet.js", "/rx/static/campo/campo_db.js", "/rx/static/campo/campo_backend.js", "/rx/static/campo/campo_sync.js", "/rx/static/campo/campo_map.js", "/rx/static/campo/campo_app.js", "/rx/static/campo/campo.css", "/rx/static/logo_stine_agronomia.png", "/rx/static/fonts/Raleway-Regular.woff2", "/rx/static/fonts/Raleway-SemiBold.woff2", "/rx/static/fonts/Raleway-Bold.woff2"];

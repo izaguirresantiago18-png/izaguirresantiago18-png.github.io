@@ -1055,6 +1055,7 @@
       if (BACKEND.kind === "pc") toast("La tablet no está vinculada: abrí la recorrida con conexión a la PC y cargá el código.", "error");
       else askAuth(r.message);
     } else if (r.bad) toast(`${r.sent} enviados, ${r.bad} con problemas: revisalos en la lista del lote.`, "error");
+    else if (r.applied) toast(`${r.applied} corrección${r.applied === 1 ? "" : "es"} hecha${r.applied === 1 ? "" : "s"} en la PC, aplicada${r.applied === 1 ? "" : "s"} en la tablet.`);
     else if (r.sent) toast(`${r.sent} recuento${r.sent === 1 ? "" : "s"} enviado${r.sent === 1 ? "" : "s"} a ${W.where}.`);
     else if (!quiet) toast(r.stop === "unreachable"
       ? `Sin conexión con ${W.where}: los recuentos quedan en la tablet y se envían solos cuando haya conexión.`
