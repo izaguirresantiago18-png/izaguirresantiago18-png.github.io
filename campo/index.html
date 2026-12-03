@@ -14,7 +14,7 @@
 // (30/11: the theme button showed, the map colours did nothing): ask the worker which version it is and, if
 // it is another one, get the new worker and reload once. Without a worker the code came from the network.
 (function () {
-  var WANT = "650ec22abeb8", KEY = "campo-recarga-" + WANT, sw = navigator.serviceWorker;
+  var WANT = "389a5acbb629", KEY = "campo-recarga-" + WANT, sw = navigator.serviceWorker;
   if (!sw || !sw.controller || !window.MessageChannel) return;
   function ask(worker) {
     return new Promise(function (resolve) {
@@ -95,7 +95,7 @@
       <p class="hint" id="lotes-info"></p>
     </div>
     <div id="lotes"><p class="hint">Cargando lotes…</p></div>
-    <p class="hint app-version">Versión 650ec2</p>
+    <p class="hint app-version">Versión 389a5a</p>
   </section>
 
   <section id="view-lote" hidden>
@@ -210,6 +210,10 @@
           <div id="pane-recs" role="tabpanel" aria-labelledby="tab-recs" hidden>
             <ul class="list rec-list" id="rec-list"></ul>
             <div class="backup-row">
+              <button type="button" id="btn-surco-lote" class="secondary">Cambiar distancia entre surcos del lote</button>
+              <span class="hint">Si el lote se cargó con otra distancia, la cambia en todos los recuentos de esta tablet de una vez y recalcula las pl/ha. Cada cambio queda registrado en la PC.</span>
+            </div>
+            <div class="backup-row">
               <button type="button" id="btn-backup" class="secondary">Guardar archivo en la tablet</button>
               <span class="hint">Guarda en Descargas de la tablet un archivo con todos los recuentos y sus fotos, el mismo que importa la PC. Es un respaldo por las dudas: se puede pasar con el cable USB o subir a OneDrive.</span>
             </div>
@@ -223,7 +227,7 @@
 <script>window.CAMPO = {
   backend: {"anonKey": "sb_publishable_I8HZTXeDp6CsHunMeThAig_gbRfJdHW", "campana": "26-27", "kind": "nube", "url": "https://uvqmghntoklecpacjygx.supabase.co"},
   api: "/campo/api/lotes", post: "/campo/api/recuentos",
-  sw: "/campo/sw.js", scope: "/campo/", version: "650ec22abeb8",
+  sw: "/campo/sw.js", scope: "/campo/", version: "389a5acbb629",
   syncTag: "recuentos"
 };</script>
 <script src="/rx/static/vendor/leaflet.js"></script>

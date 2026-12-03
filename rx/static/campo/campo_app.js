@@ -1051,6 +1051,57 @@
     autoSync();
   }
 
+  // ------------------------------------------------- spacing of the whole lot --
+  // 2/12 Bertoni: the lot was counted at the default 0,52 and sown at 0,38; fixing it took one edit per
+  // count. Same change as saveEdit (pending again, the PC logs before/after), only surco_m and pl_ha move;
+  // metros stay as measured in the field. Counts the backend cannot correct any more are left as they are.
+  function editable(r) { return !isDone(r) || BACKEND.manual || !!BACKEND.deleteCount; }
+
+  function parseSpacing(text) {
+    const v = Number(String(text || "").trim().replace(",", "."));
+    return inRange(v, LIMITS.surco) ? Math.round(v * 100) / 100 : null;
+  }
+
+  async function changeLotSpacing() {
+    const lot = state.lot;
+    const recs = await DB.byLote(lot.id);
+    const fmt = (v) => String(v).replace(".", ",");
+    const asked = window.prompt("Distancia real entre surcos de este lote, en metros (por ejemplo 0,38):", fmt($("f-surco").value));
+    if (asked === null) return;
+    const surco = parseSpacing(asked);
+    if (surco == null) return toast("Distancia entre surcos: entre 0,15 y 1,2 m.", "error");
+    const todo = recs.filter((r) => r.surco_m !== surco);
+    const blocked = todo.filter((r) => !editable(r));
+    const change = todo.filter(editable);
+    if (state.editing) endEdit();
+    await DB.setPref("surco-" + lot.id, surco);
+    $("f-surco").value = surco;
+    onSpacing();
+    if (!change.length) {
+      return toast(blocked.length ? `${blocked.length === 1 ? "El recuento ya está" : `Los ${blocked.length} recuentos ya están`} en la PC y no se puede${blocked.length === 1 ? "" : "n"} cambiar desde acá.`
+        : `Todos los recuentos ya estaban a ${fmt(surco)} m. Los próximos se cargan a ${fmt(surco)} m.`);
+    }
+    const from = [...new Set(change.map((r) => fmt(r.surco_m)))].join(" / ");
+    if (!window.confirm(`¿Pasar ${change.length} recuento${change.length === 1 ? "" : "s"} de ${from} m a ${fmt(surco)} m entre surcos? ` +
+      "Las pl/ha se recalculan; las plantas contadas y los metros no cambian.")) return;
+    const now = localISO(new Date());
+    for (const r of change) {
+      Object.assign(r, {
+        surco_m: surco, pl_ha: plantsPerHa(r.contadas, r.surcos, r.metros, surco), editado_at: now, error: null,
+        enviado_antes: r.enviado_antes || r.exportado_at || (r.synced ? "nube" : null), exportado_at: null, synced: false,
+      });
+      await DB.put("recuentos", r);
+    }
+    const n = (k, one, many) => `${k} ${k === 1 ? one : many}`;
+    toast(`${n(change.length, "recuento pasado", "recuentos pasados")} a ${fmt(surco)} m.` +
+      (blocked.length ? ` ${n(blocked.length, "ya estaba en la PC y no se tocó", "ya estaban en la PC y no se tocaron")}.` : "") +
+      (BACKEND.manual ? " Van a la PC en el próximo envío." : ` Se envían a ${W.where} cuando haya señal.`));
+    await refreshPending();
+    await renderRecs();
+    askBackgroundSync();
+    autoSync();
+  }
+
   // ------------------------------------------------------------------- sync --
   async function syncNow(quiet) {
     if (!navigator.onLine) {
@@ -1291,6 +1342,7 @@
       $("btn-sync").addEventListener("click", () => syncAll().catch((err) => toast(err.message, "error")));
     }
     $("btn-backup").addEventListener("click", () => backup().catch((err) => toast(err.message, "error")));
+    $("btn-surco-lote").addEventListener("click", () => changeLotSpacing().catch((err) => toast(err.message, "error")));
     $("btn-center").addEventListener("click", () => state.map && state.map.center());
     $("btn-fit").addEventListener("click", () => state.map && state.map.fit());
     $("form").addEventListener("submit", (e) => save(e).catch((err) => formError(err.message)));
