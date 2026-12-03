@@ -17,6 +17,7 @@
   const $ = (id) => document.getElementById(id);
   const GOOD_GPS_M = 15;
   const STALE_GPS_MS = 120000;
+  const LIST_RESORT_M = 150;
   const AUTO_SYNC_MS = 60000;   // while the app is open and something is waiting, try the PC this often
   const PHOTO_MAX_PX = 1600, PHOTO_QUALITY = 0.8;
   const M2_PER_HA = 10000;
@@ -212,14 +213,18 @@
     btn.dataset.message = message || "";
   }
 
+  // The lot list, made for the field (like choosing a mission in a game): the lot you are standing in on top
+  // with its briefing (what is missing, Contar / Llegar / Compartir), then thin rows by distance (GPS) or by
+  // region. Or the same lots on a map (Lista | Mapa), coloured by crop and state. Search and filter apply to
+  // both. Counts as inside the lot (unitCounts).
   async function renderLots() {
     const list = await DB.pref("lista", []);
     const down = new Map((await DB.all("lotes")).map((l) => [l.id, l]));
     const recs = await refreshPending();
+    const all = await DB.all("recuentos");
     const at = await DB.pref("lotes_at", null);
     const inTablet = list.length ? list.filter((l) => down.has(l.id)).length : down.size;
-    $("lotes-info").textContent = inTablet
-      ? `${inTablet} lotes en la tablet, listos para usar sin señal` + (at ? ` · actualizados ${when(at)}` : "") : "";
+    $("lotes-info").textContent = inTablet ? `${inTablet} lotes en la tablet` + (at ? ` · actualizados ${when(at)}` : "") : "";
     const lots = list.length ? list : [...down.values()].map((l) => ({ id: l.id, nombre: l.nombre, region: l.region,
       cultivo: l.cultivo, material: l.material, n_unidades: l.unidades.length, n_contadas: 0 }));
     const box = $("lotes");
@@ -227,39 +232,203 @@
       box.innerHTML = `<p class="hint">Todavía no hay lotes en la tablet: abrí la recorrida con conexión a ${W.where} (se bajan solos).</p>`;
       return;
     }
-    const regions = [];
-    lots.forEach((l) => { if (!regions.includes(l.region)) regions.push(l.region); });
+    const pos = state.pos && Date.now() - state.posAt < STALE_GPS_MS ? state.pos : null;
+    state.listPos = pos;
+    const rows = lots.map((l) => lotRow(l, down.get(l.id), all, recs, pos));
+    const here = rows.find((r) => r.inside);
+    const aqui = $("aqui");
+    aqui.hidden = !here;
+    if (here) aqui.replaceChildren(...briefing(here, "Estás acá"));
+    if (here) aqui.dataset.cultivo = here.l.cultivo;
+    const filtro = state.lotFilter || "todos", vista = state.lotVista || "lista";
+    document.querySelectorAll("#lotes-filtro [data-f]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.f === filtro)));
+    document.querySelectorAll("#lotes-vista [data-v]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === vista)));
+    const q = fold($("lotes-q").value);
+    const shown = rows.filter((r) => (!q || fold(`${r.l.nombre} ${r.l.region} ${r.l.material}`).includes(q))
+      && (filtro === "todos" || (filtro === "completos") === (r.status === "completo")));
+    box.hidden = vista === "mapa";
+    $("lotes-mapa-box").hidden = vista !== "mapa";
+    if (vista === "mapa") { renderLotsMap(shown, pos); return; }
     box.innerHTML = "";
-    regions.forEach((region) => {
+    if (!shown.length) {
+      box.innerHTML = '<p class="hint">Ningún lote con ese filtro o esa búsqueda.</p>';
+      return;
+    }
+    const group = (title, items) => {
       const sec = document.createElement("section");
       sec.className = "region";
-      sec.innerHTML = "<h2></h2><div class='lot-cards'></div>";
-      sec.querySelector("h2").textContent = region;
-      lots.filter((l) => l.region === region).forEach((l) => sec.querySelector(".lot-cards").appendChild(lotCard(l, down.get(l.id), recs)));
+      sec.innerHTML = "<h2></h2><div class='lot-rows'></div>";
+      sec.querySelector("h2").textContent = title;
+      items.forEach((r) => sec.querySelector(".lot-rows").appendChild(lotLine(r, !!pos)));
       box.appendChild(sec);
-    });
+    };
+    // By region always. With GPS the closest region first and, inside each, the closest lot first; the
+    // distance stays on every row. Without GPS, the regions and lots in the order the PC sends them.
+    const rest = shown.filter((r) => r !== here);
+    const far = (r) => r.metres ?? Infinity;
+    if (pos) rest.sort((a, b) => far(a) - far(b));
+    const regions = [];
+    rest.forEach((r) => { if (!regions.includes(r.l.region)) regions.push(r.l.region); });
+    regions.forEach((region) => group(region, rest.filter((r) => r.l.region === region)));
   }
 
-  // Units with counts, the same as inside the lot (countsByUnit): this tablet's and the ones the PC had.
-  function lotCard(l, downloaded, recs) {
+  function fold(text) { return String(text || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim(); }
+
+  // One lot with its state: sin bajar, sin empezar, en curso, completo (every unit with its repetitions), and
+  // what is missing (units short of their repetitions, how many repetitions in all).
+  function lotRow(l, downloaded, all, recs, pos) {
+    const REPS = window.CampoMap.REPS_TARGET;
     const local = new Set(recs.filter((r) => r.lote_id === l.id).map((r) => r.unidad_id));
-    const counted = downloaded ? downloaded.unidades.filter((u) => (u.n || 0) > 0 || local.has(u.id)).length
-      : Math.max(l.n_contadas || 0, local.size);
-    const card = document.createElement("div");
-    card.className = "lot-card" + (downloaded ? " is-down" : "");
-    card.dataset.cultivo = l.cultivo;
-    card.innerHTML = `<div class="card-title"></div><div class="card-meta"></div>
-      <div class="card-meta"><span class="avance"></span></div><div class="bar"><i></i></div><div class="actions"></div>`;
-    card.querySelector(".card-title").textContent = l.nombre;
-    card.querySelector(".card-meta").textContent = `${productName(l.material, l.cultivo)} · ${l.cultivo === "maiz" ? "maíz" : "soja"}` +
-      (downloaded ? "" : ` · falta bajarlo: abrí la recorrida con conexión a ${W.where}`);
-    card.querySelector(".avance").textContent = `${counted} de ${l.n_unidades} unidades con recuento`;
-    card.querySelector(".bar i").style.width = (l.n_unidades ? 100 * counted / l.n_unidades : 0) + "%";
+    let counted, complete = false, total = 0, short = [], missing = 0;
     if (downloaded) {
-      card.querySelector(".actions").appendChild(button("Abrir", () => { location.hash = "lote-" + l.id; }));
-      addRouteLinks(card.querySelector(".actions"), downloaded);
+      const per = unitCounts(downloaded, all.filter((r) => r.lote_id === l.id));
+      counted = downloaded.unidades.filter((u) => per[u.id] > 0).length;
+      short = downloaded.unidades.filter((u) => per[u.id] < REPS);
+      missing = short.reduce((a, u) => a + REPS - per[u.id], 0);
+      complete = downloaded.unidades.length > 0 && !short.length;
+      total = Object.values(per).reduce((a, b) => a + b, 0);
+    } else {
+      counted = Math.max(l.n_contadas || 0, local.size);
     }
-    return card;
+    const status = !downloaded ? "sinbajar" : complete ? "completo" : counted ? "curso" : "nuevo";
+    const pin = downloaded ? window.CampoMap.place(downloaded) : null;
+    const metres = pin && pos ? metresBetween(pos, pin) : null;
+    const inside = !!(downloaded && pos && downloaded.contorno && window.CampoMap.contains(downloaded.contorno, pos.lat, pos.lon));
+    return { l, downloaded, counted, total, status, metres, inside, pin, short, missing };
+  }
+
+  const STATUS_TEXT = { sinbajar: "Sin bajar", nuevo: "Sin empezar", curso: "En curso", completo: "Completo" };
+
+  function distanceText(m) {
+    if (m == null) return "";
+    return m < 1000 ? `${Math.round(m / 10) * 10} m` : m < 10000 ? `${nf1.format(m / 1000)} km` : `${nf0.format(m / 1000)} km`;
+  }
+
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+
+  // The briefing of one lot: what it is, how far along, what is missing, and its three actions.
+  function briefing(row, kicker) {
+    const { l, downloaded, counted, total, status, short, missing, metres } = row;
+    const doses = downloaded ? [...new Set(downloaded.unidades.map((u) => u.densidad))].sort((a, b) => a - b) : [];
+    const head = el("div", "brief-head");
+    head.append(el("span", "hud-k", kicker), el("span", "brief-dist", kicker === "Estás acá" ? "" : distanceText(metres)));
+    const meta = `${productName(l.material, l.cultivo)} · ${l.cultivo === "maiz" ? "maíz" : "soja"}` +
+      (doses.length ? ` · ${kilo(doses[0])}${doses.length > 1 ? "-" + kilo(doses[doses.length - 1]) : ""} ${downloaded.dens_unidad}` : "");
+    const bar = el("div", "brief-bar");
+    const n = l.n_unidades || 1;
+    bar.append(Object.assign(el("i"), { style: `flex:${counted}` }), Object.assign(el("i", "off"), { style: `flex:${n - counted}` }));
+    const todo = status === "sinbajar" ? `Abrí la recorrida con conexión a ${W.where} para bajarlo.`
+      : status === "completo" ? `Completo · ${total} recuentos`
+        : status === "nuevo" ? `Sin empezar · ${l.n_unidades} unidades, ${window.CampoMap.REPS_TARGET} repeticiones en cada una`
+        : short.length === 1 ? `Falta ${short[0].nombre} · ${missing} repetici${missing === 1 ? "ón" : "ones"}`
+          : `${counted} de ${l.n_unidades} unidades · faltan ${missing} repeticiones en ${short.length} unidades`;
+    const acts = el("div", "brief-acts");
+    if (downloaded) {
+      acts.appendChild(button(status === "completo" ? "Ver" : "Contar", () => { location.hash = "lote-" + l.id; }));
+      addRouteLinks(acts, downloaded);
+    }
+    return [head, el("div", "brief-name", l.nombre), el("div", "brief-meta", meta), bar, el("div", "brief-todo", todo), acts];
+  }
+
+  // A thin row: crop colour, name, state, distance. Tapping it opens the lot.
+  function lotLine(row, withDistance) {
+    const { l, downloaded, counted, status, metres } = row;
+    const line = el(downloaded ? "button" : "div", "lot-line" + (downloaded ? "" : " is-off"));
+    if (downloaded) { line.type = "button"; line.addEventListener("click", () => { location.hash = "lote-" + l.id; }); }
+    line.dataset.cultivo = l.cultivo;
+    const main = el("span", "ll-main");
+    const stateText = status === "curso" ? `${counted}/${l.n_unidades} · en curso` : STATUS_TEXT[status].toLowerCase();
+    main.append(el("span", "ll-name", l.nombre),
+      el("span", "ll-sub", `${productName(l.material, l.cultivo)} · ${stateText}`));
+    line.append(main);
+    if (status === "completo") line.append(el("span", "ll-tag", "Completo"));
+    line.append(el("span", "ll-dist", withDistance ? distanceText(metres) : ""));
+    line.dataset.st = status;
+    return line;
+  }
+
+  // ---- B: every lot on one map, like a strategy game's campaign map ----------------------------------------
+  // Crop colour; solid = started or complete, faint = not started. You on it. Tapping a lot shows its briefing.
+  const LOT_COLOURS = { soja: "#009D57", maiz: "#005FAE" };
+  function renderLotsMap(rows, pos) {
+    if (!state.lotsMap) {
+      state.lotsMap = L.map($("lotes-mapa"), { zoomControl: false, attributionControl: true, maxZoom: 18 });
+      L.control.zoom({ position: "topright" }).addTo(state.lotsMap);
+      L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+        { maxZoom: 18, attribution: "Esri World Imagery" }).addTo(state.lotsMap);
+      state.lotsLayer = L.layerGroup().addTo(state.lotsMap);
+    }
+    const map = state.lotsMap;
+    map.invalidateSize();   // the box was hidden until now
+    renderRegionChips(rows);
+    const region = state.lotRegion && rows.some((r) => r.l.region === state.lotRegion) ? state.lotRegion : null;
+    state.lotsLayer.clearLayers();
+    const pts = [], regionPts = [];
+    // the chosen region's lots drawn last, so they sit on top of the faded ones around them
+    const ordered = rows.filter((r) => r.pin).sort((a, b) => (a.l.region === region) - (b.l.region === region));
+    ordered.forEach((r) => {
+      const c = LOT_COLOURS[r.l.cultivo] || LOT_COLOURS.soja;
+      const started = r.status === "curso" || r.status === "completo";
+      const chosen = r.l.id === state.lotsMapSel;   // the lot whose briefing is open: bigger, blue ring
+      const out = region && r.l.region !== region;   // outside the chosen region: light, small, behind
+      const m = L.circleMarker([r.pin.lat, r.pin.lon], { radius: chosen ? 16 : out ? 7 : r.status === "completo" ? 13 : 11,
+        color: chosen ? "#1a8cff" : "#fff", weight: chosen ? 5 : out ? 1 : started ? 3 : 1.5,
+        opacity: out ? 0.35 : 1, fillColor: out ? "#C8C8C8" : c, fillOpacity: out ? 0.3 : started ? 1 : 0.45 });
+      if (!out && region) regionPts.push([r.pin.lat, r.pin.lon]);
+      m.bindTooltip(r.l.nombre, { direction: "top", offset: [0, -10], className: "lot-tip" });
+      m.on("click", () => { state.lotsMapSel = r.l.id; renderLots().catch(() => {}); });
+      m.addTo(state.lotsLayer);
+      pts.push([r.pin.lat, r.pin.lon]);
+    });
+    if (pos) {
+      L.circleMarker([pos.lat, pos.lon], { radius: 8, color: "#fff", weight: 3, fillColor: "#1a8cff", fillOpacity: 1 }).addTo(state.lotsLayer);
+      pts.push([pos.lat, pos.lon]);
+    }
+    // fit once to everything, and again every time the region changes (to its lots, or back to all)
+    const fitKey = region || "*";
+    if (pts.length && state.lotsMapFitted !== fitKey) {
+      map.fitBounds(regionPts.length ? regionPts : pts, { padding: [40, 40], maxZoom: 13 });
+      state.lotsMapFitted = fitKey;
+    }
+    const sel = state.lotsMapSel && rows.find((r) => r.l.id === state.lotsMapSel);
+    if (sel) showMapCard(sel); else $("lotes-mapa-card").hidden = true;
+  }
+
+  // Todas + one button per region, on the map. Choosing one brings its lots forward and fades the rest.
+  function renderRegionChips(rows) {
+    const box = $("lotes-regiones");
+    const regions = [];
+    rows.forEach((r) => { if (!regions.includes(r.l.region)) regions.push(r.l.region); });
+    const current = state.lotRegion || null;
+    box.replaceChildren(...[null, ...regions].map((reg) => {
+      const b = el("button", null, reg ? regionLabel(reg) : "Todas");
+      b.type = "button";
+      b.setAttribute("aria-pressed", String(reg === current));
+      b.addEventListener("click", () => {
+        state.lotRegion = reg;
+        localSet("campo-region", reg || "");
+        if (reg && state.lotsMapSel && !rows.some((r) => r.l.id === state.lotsMapSel && r.l.region === reg)) state.lotsMapSel = null;
+        renderLots().catch(() => {});
+      });
+      return b;
+    }));
+  }
+
+  function regionLabel(region) {
+    return String(region).toLowerCase().replace(/(^|[\s-])(\p{L})/gu, (m, sep, c) => sep + c.toUpperCase());   // CÓRDOBA NORTE -> Córdoba Norte
+  }
+
+  function showMapCard(row) {
+    state.lotsMapSel = row.l.id;
+    const card = $("lotes-mapa-card");
+    card.replaceChildren(...briefing(row, STATUS_TEXT[row.status]));
+    card.dataset.cultivo = row.l.cultivo;
+    card.hidden = false;
   }
 
   // Google Maps from where you are to a point inside the lot, and the same link to send by WhatsApp.
@@ -296,6 +465,7 @@
   // vip3 in lower case. Anything else (a competitor, a mix) is shown as it came.
   function productName(material, cultivo) {
     const m = String(material || "").trim();
+    if (cultivo !== "maiz" && /^\d{2}[A-Z]{2}\d{2}\b/.test(m)) return "STINE " + m;   // a bare soy code: 48EC53
     if (!/^ST\s/i.test(m) || /^STINE\s/i.test(m)) return m;
     const rest = m.replace(/^ST\s+/i, "").replace(/\bVIP3\b/gi, "vip3");
     return (cultivo === "maiz" ? "ST " : "STINE ") + rest;
@@ -521,7 +691,10 @@
   // Counts per unit: what the PC already had when the lot was downloaded (or what this tablet sent,
   // whichever is more) plus what is still only in the tablet.
   async function countsByUnit(lot) {
-    const recs = await DB.byLote(lot.id);
+    return unitCounts(lot, await DB.byLote(lot.id));
+  }
+
+  function unitCounts(lot, recs) {
     const synced = {}, pending = {};
     recs.forEach((r) => { const b = r.synced ? synced : pending; b[r.unidad_id] = (b[r.unidad_id] || 0) + 1; });
     const counts = {};
@@ -820,6 +993,10 @@
     state.pos = pos;
     state.posAt = Date.now();
     setGps(`±${Math.round(pos.acc)} m`, pos.acc > GOOD_GPS_M ? "bad" : "", `GPS ±${Math.round(pos.acc)} m`);
+    // the list re-sorts by distance on the first fix and every LIST_RESORT_M walked or driven, not on every fix
+    if (!$("view-lotes").hidden && (!state.listPos || metresBetween(pos, state.listPos) > LIST_RESORT_M)) {
+      renderLots().catch(() => {});
+    }
     if (!state.lot || !lotView()) return;
     state.map.setMe(pos.lat, pos.lon, pos.acc);
     renderNext();
@@ -1440,6 +1617,7 @@
     $("view-lotes").hidden = false;
     document.body.dataset.cultivo = "";
     renderLots().catch((err) => toast("No se pudo leer la lista: " + err.message, "error"));
+    startGps();   // to put the closest lots first
   }
 
   // With the PC or the cloud in reach: bring new lots, then send what is waiting.
@@ -1462,6 +1640,20 @@
       $("btn-sync").addEventListener("click", () => syncAll().catch((err) => toast(err.message, "error")));
     }
     $("btn-backup").addEventListener("click", () => backup().catch((err) => toast(err.message, "error")));
+    state.lotFilter = localGet("campo-filtro", "todos");
+    state.lotVista = localGet("campo-vista-lotes", "lista");
+    state.lotRegion = localGet("campo-region", "") || null;
+    document.querySelectorAll("#lotes-vista [data-v]").forEach((btn) => btn.addEventListener("click", () => {
+      state.lotVista = btn.dataset.v;
+      localSet("campo-vista-lotes", state.lotVista);
+      renderLots().catch(() => {});
+    }));
+    $("lotes-q").addEventListener("input", () => renderLots().catch(() => {}));
+    document.querySelectorAll("#lotes-filtro [data-f]").forEach((btn) => btn.addEventListener("click", () => {
+      state.lotFilter = btn.dataset.f;
+      localSet("campo-filtro", state.lotFilter);
+      renderLots().catch(() => {});
+    }));
     $("next").addEventListener("click", () => {
       const u = state.lot && state.lot.unidades.find((x) => x.id === state.nextId);
       if (u) pickUnit(u);
