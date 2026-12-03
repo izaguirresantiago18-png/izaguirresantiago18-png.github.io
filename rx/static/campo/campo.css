@@ -1,6 +1,8 @@
 /* rx_app/web/static/campo/campo.css — field app on the tablet. Same dark LED theme as rx.css; bigger touch
    targets (gloves, sun) and a map + panel layout that stacks in portrait. */
-body.campo { font-size: 16px; }
+/* Raleway ships old-style figures (3, 4, 5, 7, 9 drop below the line): lining and equal-width figures
+   everywhere, so counts, pl/ha and % read level and line up while they change. */
+body.campo { font-size: 16px; font-variant-numeric: lining-nums tabular-nums; }
 .campo-bar { gap: 12px; padding: 8px 16px; position: sticky; top: 0; z-index: 1100; background: var(--fondo); }   /* above Leaflet's controls (1000) */
 .campo-bar .brand { font-size: 22px; gap: 8px; }
 /* the program's logo brings its own dark chip, so it reads on both backgrounds */
@@ -35,7 +37,7 @@ body.campo { font-size: 16px; }
 .bar i { display: block; height: 100%; width: 0; background: var(--led); box-shadow: var(--glow); }
 
 /* one lot */
-.lote-head { display: grid; grid-template-columns: auto 1fr minmax(160px, 240px); gap: 14px; align-items: center; margin-bottom: 10px; }
+.lote-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto minmax(160px, 240px); gap: 14px; align-items: center; margin-bottom: 10px; }
 .lote-head h1 { font-size: 30px; margin: 0; }
 .lote-head .hint { margin: 2px 0 0; }
 .lote-progress { font-size: 13px; color: var(--tinta-suave); }
@@ -46,13 +48,33 @@ body.campo { font-size: 16px; }
 #cmap .leaflet-tile-pane { filter: brightness(.45) saturate(.6); }
 /* each pane has its own SVG: let taps through the empty parts so the hexagons under them stay tappable */
 #cmap .leaflet-zones-pane > svg, #cmap .leaflet-checks-pane > svg, #cmap .leaflet-me-pane > svg { pointer-events: none; }
-.map-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
-.map-tools button, .map-tools .button { font-size: 16px; padding: 6px 12px; }
-.llegar { display: inline-flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-.coords { font-size: 13px; color: var(--tinta-suave); font-variant-numeric: tabular-nums; }
+/* everything about the map sits on it: colouring switch (top left), zoom and view buttons (top right) and
+   the colour strip (bottom). Flat, square, black chips like the brand's panels; the satellite stays visible. */
+.map-frame { position: relative; }
+.map-frame .map-mode, .map-frame .map-btns, .map-frame .map-scale { position: absolute; z-index: 1000; }
+.map-mode { top: 10px; left: 10px; display: flex; background: #231F20; border: 1px solid #3A3A3A; }
+.map-mode button { font-family: var(--body); font-size: 15px; font-weight: 700; text-transform: none; letter-spacing: 0;
+  min-height: 44px; padding: 0 14px; background: transparent; color: #C8C8C8; border: 0; border-radius: 0; box-shadow: none; }
+.map-mode button + button:not([hidden]) { border-left: 1px solid #3A3A3A; }
+.map-mode button[aria-pressed="true"] { background: var(--led); color: #fff; }
+.map-btns { top: 96px; right: 10px; display: flex; flex-direction: column; gap: 6px; }
+.map-btns button { width: 44px; height: 44px; padding: 0; display: flex; align-items: center; justify-content: center;
+  background: #231F20; border: 1px solid #3A3A3A; border-radius: 0; box-shadow: none; }
+.map-btns svg { width: 22px; height: 22px; fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: square; }
+.map-btns svg .dot { fill: var(--yo); stroke: none; }
+#cmap .leaflet-control-zoom { border: 1px solid #3A3A3A; border-radius: 0; margin: 10px 10px 0 0; }
+#cmap .leaflet-control-zoom a { width: 44px; height: 40px; line-height: 40px; background: #231F20; color: #fff; border-radius: 0; border-color: #3A3A3A; }
+.map-scale { left: 10px; right: 10px; bottom: 22px; display: flex; gap: 2px; background: #231F20; padding: 6px; border: 1px solid #3A3A3A; }
+.ms-seg { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.ms-seg i { display: block; height: 8px; }
+.ms-seg span { font-size: 12px; font-weight: 700; color: #fff; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.map-under { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; margin-top: 6px; }
+.map-under .hint { margin: 0; font-size: 13px; }
+.llegar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.llegar .button { font-size: 15px; padding: 8px 12px; }
 .lot-card .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .lot-card .actions .button { font-size: 16px; padding: 6px 12px; }
-.gps { font-size: 13px; color: var(--tinta-suave); }
+.gps { font-size: 13px; font-weight: 600; color: var(--tinta-suave); }
 .gps[data-state="bad"] { color: var(--coral); }
 .where { padding: 12px 14px; margin-bottom: 10px; border: 1px solid var(--linea); font-size: 15px; }
 .where b { font-family: var(--title); font-size: 26px; font-weight: 700; letter-spacing: .5px; }
@@ -85,7 +107,8 @@ body[data-cultivo="maiz"] .maiz-only { display: grid; }
   .campo-split { grid-template-columns: minmax(0, 1fr); }
   .map-col { position: static; }
   #cmap { height: 48vh; min-height: 300px; }
-  .lote-head { grid-template-columns: auto 1fr; }
+  .lote-head { grid-template-columns: auto minmax(0, 1fr); }
+  .llegar { grid-column: 1 / -1; }
   .lote-progress { grid-column: 1 / -1; }
   .campo-bar { flex-wrap: wrap; }
 }
@@ -189,10 +212,7 @@ body[data-cultivo="maiz"] .field.maiz-only { display: flex; }
 .backup-row { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--linea); }
 .backup-row button { align-self: flex-start; font-size: 15px; padding: 6px 12px; }
 
-/* map colouring switch and legend swatches */
-.map-mode { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
-.map-mode button { font-family: var(--body); font-size: 14px; font-weight: 600; text-transform: none; letter-spacing: 0; padding: 6px 10px; }
-.map-mode button[aria-pressed="true"] { background: var(--led); border-color: var(--led); color: var(--blanco); }
+/* legend swatches */
 .sw.fill { border-color: var(--linea); }
 .sw.sel { background: transparent; border: 3px solid var(--yo); }
 .tema-btn { font-family: var(--body); min-width: 46px; }

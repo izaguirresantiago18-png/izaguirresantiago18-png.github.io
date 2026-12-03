@@ -251,7 +251,7 @@
     card.innerHTML = `<div class="card-title"></div><div class="card-meta"></div>
       <div class="card-meta"><span class="avance"></span></div><div class="bar"><i></i></div><div class="actions"></div>`;
     card.querySelector(".card-title").textContent = l.nombre;
-    card.querySelector(".card-meta").textContent = `${l.material} · ${l.cultivo === "maiz" ? "maíz" : "soja"}` +
+    card.querySelector(".card-meta").textContent = `${productName(l.material, l.cultivo)} · ${l.cultivo === "maiz" ? "maíz" : "soja"}` +
       (downloaded ? "" : ` · falta bajarlo: abrí la recorrida con conexión a ${W.where}`);
     card.querySelector(".avance").textContent = `${counted} de ${l.n_unidades} unidades con recuento`;
     card.querySelector(".bar i").style.width = (l.n_unidades ? 100 * counted / l.n_unidades : 0) + "%";
@@ -282,18 +282,23 @@
     return a;
   }
 
-  function addRouteLinks(box, lot, withCoords) {
+  // The coordinates travel inside both links (the pin and the WhatsApp text): not printed on screen.
+  function addRouteLinks(box, lot) {
     const pin = lotPin(lot);
     if (!pin) return;
     const shown = pin.coords.replace(",", ", ");
-    box.appendChild(linkButton("Ubicación en Maps", pin.url));
-    box.appendChild(linkButton("Compartir por WhatsApp",
+    box.appendChild(linkButton("Cómo llegar", pin.url));
+    box.appendChild(linkButton("Compartir",
       "https://wa.me/?text=" + encodeURIComponent(`Lote ${lot.nombre} (${shown}): ${pin.url}`)));
-    if (!withCoords) return;
-    const note = document.createElement("span");
-    note.className = "coords";
-    note.textContent = shown;
-    box.appendChild(note);
+  }
+
+  // Product names as the brand writes them: soy with STINE (the base says «ST 46EA23»), maize with ST and
+  // vip3 in lower case. Anything else (a competitor, a mix) is shown as it came.
+  function productName(material, cultivo) {
+    const m = String(material || "").trim();
+    if (!/^ST\s/i.test(m) || /^STINE\s/i.test(m)) return m;
+    const rest = m.replace(/^ST\s+/i, "").replace(/\bVIP3\b/gi, "vip3");
+    return (cultivo === "maiz" ? "ST " : "STINE ") + rest;
   }
 
   // -------------------------------------------------------------------- lot --
@@ -317,9 +322,9 @@
     $("view-lote").hidden = false;
     window.scrollTo(0, 0);   // opened from far down the list: start at the map, not half way down the card
     $("lote-nombre").textContent = lot.nombre;
-    $("lote-meta").textContent = `${lot.material} · ${lot.region} · Rx en ${lot.dens_unidad}`;
+    $("lote-meta").textContent = `${productName(lot.material, lot.cultivo)} · ${lot.region} · Rx en ${lot.dens_unidad}`;
     $("lote-llegar").replaceChildren();
-    addRouteLinks($("lote-llegar"), lot, true);
+    addRouteLinks($("lote-llegar"), lot);
     $("r-obj-label").textContent = objectiveLabel(lot);
     fillUnits(lot);
     await setFormDefaults(lot);
@@ -350,6 +355,24 @@
     });
   }
 
+  // The strip on the map: one block per colour with its short label (dose, % or range). The full sentences
+  // stay in the folded legend under the map.
+  function renderScale(rows) {
+    const box = $("map-scale");
+    box.replaceChildren();
+    rows.forEach((r) => {
+      const seg = document.createElement("div");
+      seg.className = "ms-seg";
+      const sw = document.createElement("i");
+      sw.style.background = r.colour;
+      const label = document.createElement("span");
+      label.textContent = r.short || "";
+      seg.append(sw, label);
+      box.appendChild(seg);
+    });
+    box.hidden = !rows.length;
+  }
+
   // keepFold: redrawn after the counts load or change; the legend stays as the user left it (open or folded).
   function renderLegend(lot, keepFold) {
     const box = $("legend");
@@ -373,6 +396,7 @@
     document.querySelectorAll(".map-mode [data-modo]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.modo === shown)));
     const rows = window.CampoMap.legend(lot, state.mapMode, state.means || {});
     rows.forEach((r) => row("fill", r.colour, r.text));
+    renderScale(rows);
     if (state.mapMode === "logro" || state.mapMode === "recuento") {   // counted elsewhere (the PC has it): no mean here to colour it with
       const mine = new Set((state.recs || []).map((r) => r.unidad_id));
       if (lot.unidades.some((u) => ((state.counts || {})[u.id] || 0) > 0 && !mine.has(u.id))) {

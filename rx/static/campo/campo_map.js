@@ -9,8 +9,9 @@
 //   - "logro": the counted units against their target (red < 85 %, yellow 85-95 %, green >= 95 %), grey when
 //     not counted yet. Here red does mean "something to look at".
 //   - "recuento": the mean pl/ha counted in each unit, zones and checks, with the number on it. A neutral
-//     pink scale (light = fewer plants, dark = more), not red/green: few plants in a low-dose zone is the Rx
-//     working, and the judgement against the target is what "logro" is for.
+//     scale from the brand's secondary palette (arena/dorado to tierra: light = fewer plants, dark = more),
+//     not red/green: few plants in a low-dose zone is the Rx working, and judging against the target is
+//     what "logro" is for. Warm, so it stands out on the green crop of the satellite image.
 // Tapping a unit shows its dose and lets the user count there without GPS.
 (function () {
   "use strict";
@@ -23,7 +24,7 @@
   const DOSE_COLORS = ["#d73027", "#fc8d59", "#fee08b", "#91cf60", "#1a9850"];
   const LOGRO = { none: "#8c8c8c", low: "#d73027", mid: "#fee08b", ok: "#1a9850", nodata: "#cfcfcf" };
   const LOGRO_LOW = 0.85, LOGRO_OK = 0.95;   // same cut points as the legend text
-  const COUNT_COLORS = ["#fde0ef", "#f1b6da", "#de77ae", "#c51b7d", "#8e0152"];   // PiYG, pink half
+  const COUNT_COLORS = ["#F6E7C8", "#E9C98A", "#DFB062", "#B38C69", "#6E5236"];   // arena → dorado → tierra (brand)
   const COUNT_STEP = 10000;   // class edges on round thousands of pl/ha
   const MODES = ["logro", "material", "recuento"];
   // Saturated so they pop on the satellite image; none is the blue of SELECTED. The competitor in violet.
@@ -226,16 +227,16 @@
     if (mode === "recuento") {
       const scale = countScale(means);
       const n = (b) => lot.unidades.filter((u) => means[u.id] != null && scale.of(means[u.id]) === b.colour).length;
-      return [{ colour: LOGRO.none, text: "Sin contar todavía" },
-        ...scale.bins.map((b) => ({ colour: b.colour,
+      return [{ colour: LOGRO.none, text: "Sin contar todavía", short: "Sin contar" },
+        ...scale.bins.map((b) => ({ colour: b.colour, short: `${kilo(b.from)}-${kilo(b.to)}`,
           text: `${kilo(b.from)} a ${kilo(b.to)} pl/ha de media · ${n(b)} unidad${n(b) === 1 ? "" : "es"}` }))];
     }
     if (mode === "logro") {
       return [
-        { colour: LOGRO.none, text: "Sin contar todavía" },
-        { colour: LOGRO.low, text: "Menos del 85 % del objetivo" },
-        { colour: LOGRO.mid, text: "Del 85 al 95 %" },
-        { colour: LOGRO.ok, text: "95 % o más" },
+        { colour: LOGRO.none, text: "Sin contar todavía", short: "Sin contar" },
+        { colour: LOGRO.low, text: "Menos del 85 % del objetivo", short: "< 85 %" },
+        { colour: LOGRO.mid, text: "Del 85 al 95 %", short: "85-95 %" },
+        { colour: LOGRO.ok, text: "95 % o más", short: "≥ 95 %" },
       ];
     }
     if (mode === "material" && hasMaterials(lot)) {
@@ -244,7 +245,7 @@
         const units = lot.unidades.filter((u) => u.material === m);
         const doses = [...new Set(units.map((u) => u.densidad))].sort((a, b) => a - b).map(kilo).join(", ");
         const ha = units.reduce((s, u) => s + u.ha, 0);
-        return { colour: ms.of(m), text: `${m} · ${units.length} franja${units.length === 1 ? "" : "s"} · ${doses} · ${nf2.format(ha)} ha` };
+        return { colour: ms.of(m), short: short(m), text: `${m} · ${units.length} franja${units.length === 1 ? "" : "s"} · ${doses} · ${nf2.format(ha)} ha` };
       });
     }
     const scale = doseScale(lot);
@@ -255,14 +256,15 @@
       const parts = [];
       if (zones.length) parts.push(zones.map((z) => `${z.nombre} (${nf2.format(z.ha)} ha)`).join(", "));
       if (checks) parts.push(`${checks} check${checks === 1 ? "" : "s"}`);
-      return { colour: scale.of(d), text: `${nf0.format(d)} ${lot.dens_unidad} · ${parts.join(" · ")}` };
+      return { colour: scale.of(d), short: kilo(d), text: `${nf0.format(d)} ${lot.dens_unidad} · ${parts.join(" · ")}` };
     });
   }
 
   function create(el, handlers) {
     // Fractional zoom: "Ver lote" fills the screen instead of stopping one zoom level short, which is
     // what lets the density labels fit on 0.45 ha hexagons.
-    const map = L.map(el, { zoomControl: true, attributionControl: true, maxZoom: 20, zoomSnap: 0.25, zoomDelta: 0.5 });
+    const map = L.map(el, { zoomControl: false, attributionControl: true, maxZoom: 20, zoomSnap: 0.25, zoomDelta: 0.5 });
+    L.control.zoom({ position: "topright" }).addTo(map);   // top left holds the colouring switch
     L.tileLayer(ESRI, { maxZoom: 20, maxNativeZoom: 18, attribution: "Esri World Imagery" }).addTo(map);
     ["zones", "checks", "me"].forEach((name, i) => (map.createPane(name).style.zIndex = [410, 420, 650][i]));
     let lotLayer = null, me = null, accuracy = null, bounds = null, checkWidthM = 0, current = null;
