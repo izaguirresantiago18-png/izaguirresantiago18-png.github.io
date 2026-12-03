@@ -14,7 +14,7 @@
 // (30/11: the theme button showed, the map colours did nothing): ask the worker which version it is and, if
 // it is another one, get the new worker and reload once. Without a worker the code came from the network.
 (function () {
-  var WANT = "d732ea6286f9", KEY = "campo-recarga-" + WANT, sw = navigator.serviceWorker;
+  var WANT = "04464b127977", KEY = "campo-recarga-" + WANT, sw = navigator.serviceWorker;
   if (!sw || !sw.controller || !window.MessageChannel) return;
   function ask(worker) {
     return new Promise(function (resolve) {
@@ -95,7 +95,7 @@
       <p class="hint" id="lotes-info"></p>
     </div>
     <div id="lotes"><p class="hint">Cargando lotes…</p></div>
-    <p class="hint app-version">Versión d732ea</p>
+    <p class="hint app-version">Versión 04464b</p>
   </section>
 
   <section id="view-lote" hidden>
@@ -106,11 +106,17 @@
         <p class="hint" id="lote-meta"></p>
       </div>
       <div class="llegar" id="lote-llegar"></div>
-      <div class="lote-progress"><span id="lote-avance"></span><div class="bar"><i id="lote-bar"></i></div></div>
     </div>
     <div class="campo-split">
       <div class="map-col">
+        <div class="hud" aria-label="Estado del lote">
+          <div class="hud-cell hud-wide"><span class="hud-k">Unidades</span><b id="lote-avance">—</b><div class="bar"><i id="lote-bar"></i></div></div>
+          <div class="hud-cell"><span class="hud-k">Recuentos</span><b id="hud-recs">0</b></div>
+          <div class="hud-cell"><span class="hud-k">Logro medio</span><b id="hud-logro">—</b></div>
+          <div class="hud-cell"><span class="hud-k">GPS</span><b class="gps" id="gps">…</b></div>
+        </div>
         <div class="map-frame">
+          <div class="map-banner" id="map-banner" role="status" hidden></div>
           <div id="cmap" aria-label="Mapa del lote"></div>
           <div class="map-mode" role="group" aria-label="Qué muestran los colores del mapa">
             <button type="button" data-modo="dosis" aria-pressed="true" title="Dosis de la Rx">Rx</button>
@@ -124,10 +130,12 @@
           </div>
           <div class="map-scale" id="map-scale" aria-hidden="true"></div>
         </div>
-        <div class="map-under">
-          <span class="gps" id="gps">GPS…</span>
-          <span class="hint">Tocá una unidad para ver su dato o contar ahí.</span>
-        </div>
+        <button type="button" class="next" id="next" hidden>
+          <span class="next-dir" id="next-dir" aria-hidden="true"></span>
+          <span class="next-txt"><span class="hud-k">Próximo</span><b id="next-name"></b><span id="next-sub"></span></span>
+          <span class="next-m" id="next-m"></span>
+        </button>
+        <p class="hint map-under">Tocá una unidad para ver su dato o contar ahí.</p>
         <details class="legend" id="legend-box">
           <summary id="legend-sum">Referencias del mapa</summary>
           <div class="legend-rows" id="legend"></div>
@@ -169,6 +177,7 @@
                 <div><span class="num-big" id="r-plha">—</span> <span class="hint">pl/ha</span></div>
                 <div><span class="num-big" id="r-obj">—</span> <span class="hint" id="r-obj-label">del objetivo</span></div>
               </div>
+              <p class="dock-muestra" id="dock-muestra"></p>
             </div>
             <div class="keypad" id="keypad">
               <button type="button" class="key" data-k="1" aria-label="1">1</button>
@@ -232,7 +241,7 @@
 <script>window.CAMPO = {
   backend: {"anonKey": "sb_publishable_I8HZTXeDp6CsHunMeThAig_gbRfJdHW", "campana": "26-27", "kind": "nube", "url": "https://uvqmghntoklecpacjygx.supabase.co"},
   api: "/campo/api/lotes", post: "/campo/api/recuentos",
-  sw: "/campo/sw.js", scope: "/campo/", version: "d732ea6286f9",
+  sw: "/campo/sw.js", scope: "/campo/", version: "04464b127977",
   syncTag: "recuentos"
 };</script>
 <script src="/rx/static/vendor/leaflet.js"></script>

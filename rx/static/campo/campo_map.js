@@ -27,11 +27,13 @@
   const COUNT_COLORS = ["#F6E7C8", "#E9C98A", "#DFB062", "#B38C69", "#6E5236"];   // arena → dorado → tierra (brand)
   const COUNT_STEP = 10000;   // class edges on round thousands of pl/ha
   const MODES = ["logro", "material", "recuento"];
+  const REPS_TARGET = 4;   // repetitions per unit in Semilla Plantada (also in campo_app.js)
   // Saturated so they pop on the satellite image; none is the blue of SELECTED. The competitor in violet.
   const MATERIAL_COLORS = {
     "ST 9939": "#ff2d95", "ST 9937": "#ffd400", "ST 9741": "#a6ff00", "ST 9833": "#ff7a00",
     "DK 73-73": "#9d4dff", "MEZCLA": "#ffffff",
     "Con grafito": "#00e5d4", "Sin grafito": "#008c84", "Test": "#bdbdbd", "Fecha 1": "#ff9ecb",
+    "Chorrillo 38 cm": "#ffd400", "Neumática 52 cm": "#ff2d95",   // TESTA soy: two planters side by side
   };
   const MATERIAL_SPARE = ["#00ffa3", "#ff4d4d", "#ffe08a", "#7ad7ff", "#e0b3ff"];
   const SELECTED = "#1a8cff";                 // the "you" colour (--yo in campo.css): where you are counting
@@ -197,7 +199,8 @@
     materials(lot).forEach((m) => colour.set(m, MATERIAL_COLORS[m] || MATERIAL_SPARE[spare++ % MATERIAL_SPARE.length]));
     return { materials: materials(lot), of: (m) => colour.get(m) || "#cfcfcf" };
   }
-  function short(material) { return (material || "").replace(/^ST /, ""); }
+  // Map labels must fit a 5 m strip: "9939", and for the two soy planters only their row spacing, "38 cm".
+  function short(material) { return (material || "").replace(/^ST /, "").replace(/^(Chorrillo|Neumática) /, ""); }
 
   function logroColour(ratio) {
     if (ratio == null) return LOGRO.nodata;
@@ -360,7 +363,21 @@
       if (view.mode === "logro") return n ? (m != null ? Math.round(100 * m / u.densidad) + " %" : "✓") : kilo(u.densidad);
       if (view.mode === "recuento") return m != null ? `${kilo(m)} pl` : n ? "✓" : "—";
       if (view.mode === "material" && u.material) return `${short(u.material)} ${kilo(u.densidad)}` + (n ? ` · ${n}` : "");
-      return kilo(u.densidad) + (n ? ` · ${n}` : "");
+      return `${kilo(u.densidad)}<br><span class="pips">${pips(n)}</span>`;   // two lines: fits a 0,45 ha hexagon
+    }
+
+    // Repetitions as boxes, like ammo in a game: ■■□□ = 2 of 4. Past the target, the extra as +n.
+    function pips(n) {
+      return "■".repeat(Math.min(n, REPS_TARGET)) + "□".repeat(Math.max(REPS_TARGET - n, 0)) + (n > REPS_TARGET ? `+${n - REPS_TARGET}` : "");
+    }
+
+    // A dashed line from you to the next unit to count (null clears it).
+    let targetLine = null;
+    function setTarget(from, to) {
+      if (targetLine) { targetLine.remove(); targetLine = null; }
+      if (!from || !to) return;
+      targetLine = L.polyline([[from.lat, from.lon], [to.lat, to.lon]], { pane: "me", interactive: false,
+        color: SELECTED, weight: 3, dashArray: "8 8", opacity: 0.9 }).addTo(map);
     }
 
     // Colours, edges and labels from the latest counts (and means, for the "logro" colouring).
@@ -409,7 +426,7 @@
     }
 
     return {
-      draw, paintCounts, setMe,
+      draw, paintCounts, setMe, setTarget,
       setMode: (mode) => { view.mode = MODES.includes(mode) ? mode : "dosis"; repaint(); },
       select: (id) => { if (view.selected !== id) { view.selected = id == null ? null : id; repaint(); } },
       fit: () => { if (bounds) { map.fitBounds(bounds, { padding: [8, 8] }); showLabels(); } },
@@ -418,5 +435,9 @@
     };
   }
 
-  window.CampoMap = { create, locate, contains, legend, place, ambientes, hasMaterials, MODES, NODATA: LOGRO.nodata };
+  // Where to walk to for a unit: a point well inside it (the same rule as for the lot).
+  function unitPoint(u) { return place({ contorno: u.geom, unidades: [] }); }
+
+  window.CampoMap = { create, locate, contains, legend, place, unitPoint, ambientes, hasMaterials, MODES, REPS_TARGET,
+    NODATA: LOGRO.nodata };
 })();
