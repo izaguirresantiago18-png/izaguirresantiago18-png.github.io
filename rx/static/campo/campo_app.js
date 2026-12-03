@@ -118,7 +118,7 @@
   }
 
   function setMapMode(mode) {
-    state.mapMode = ["logro", "material"].includes(mode) ? mode : "dosis";
+    state.mapMode = window.CampoMap.MODES.includes(mode) ? mode : "dosis";
     localSet("campo-mapa", state.mapMode);
     document.querySelectorAll(".map-mode [data-modo]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.modo === state.mapMode)));
     if (state.map) state.map.setMode(state.mapMode);
@@ -371,9 +371,9 @@
     const btnMat = document.querySelector('.map-mode [data-modo="material"]');
     if (btnMat) btnMat.hidden = !mixed;
     document.querySelectorAll(".map-mode [data-modo]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.modo === shown)));
-    const rows = window.CampoMap.legend(lot, state.mapMode);
+    const rows = window.CampoMap.legend(lot, state.mapMode, state.means || {});
     rows.forEach((r) => row("fill", r.colour, r.text));
-    if (state.mapMode === "logro") {   // counted elsewhere (the PC has it): no mean here to colour it with
+    if (state.mapMode === "logro" || state.mapMode === "recuento") {   // counted elsewhere (the PC has it): no mean here to colour it with
       const mine = new Set((state.recs || []).map((r) => r.unidad_id));
       if (lot.unidades.some((u) => ((state.counts || {})[u.id] || 0) > 0 && !mine.has(u.id))) {
         row("fill", window.CampoMap.NODATA, "Contado desde otra tablet (el dato está en la PC)");
@@ -382,6 +382,7 @@
     // A lot with many doses would push the count card off the screen: then the legend starts folded.
     const many = rows.length > LEGEND_OPEN_MAX;
     $("legend-sum").textContent = shown === "logro" ? "Referencias: logro del recuento"
+      : shown === "recuento" ? "Referencias: plantas logradas (media de los recuentos de esta tablet)"
       : `Referencias: ${rows.length} ${shown === "material" ? "híbridos" : "dosis"}` + (many ? " (tocá para ver)" : "");
     if (!keepFold) $("legend-box").open = !many;
     if (lot.unidades.some((u) => u.tipo === "check")) row("hex", null, "Check: punteado = sin contar, borde blanco = contado; la línea fina de adentro es el núcleo seguro");
@@ -683,6 +684,7 @@
       const m = mean(recs.filter((r) => r.unidad_id === u.id).map((r) => r.pl_ha));
       if (m != null) means[u.id] = m;
     });
+    state.means = means;   // the "recuento" legend classes come from these
     state.map.paintCounts(lot, counts, means);
     renderLegend(lot, true);   // the "counted elsewhere" row depends on this lot's counts
     $("recs-n").textContent = recs.length ? `(${recs.length})` : "";

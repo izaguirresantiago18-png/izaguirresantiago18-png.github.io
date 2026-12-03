@@ -8,6 +8,9 @@
 //     hybrid, loud on purpose so a strip is told from its neighbour on the satellite image.
 //   - "logro": the counted units against their target (red < 85 %, yellow 85-95 %, green >= 95 %), grey when
 //     not counted yet. Here red does mean "something to look at".
+//   - "recuento": the mean pl/ha counted in each unit, zones and checks, with the number on it. A neutral
+//     pink scale (light = fewer plants, dark = more), not red/green: few plants in a low-dose zone is the Rx
+//     working, and the judgement against the target is what "logro" is for.
 // Tapping a unit shows its dose and lets the user count there without GPS.
 (function () {
   "use strict";
@@ -20,6 +23,9 @@
   const DOSE_COLORS = ["#d73027", "#fc8d59", "#fee08b", "#91cf60", "#1a9850"];
   const LOGRO = { none: "#8c8c8c", low: "#d73027", mid: "#fee08b", ok: "#1a9850", nodata: "#cfcfcf" };
   const LOGRO_LOW = 0.85, LOGRO_OK = 0.95;   // same cut points as the legend text
+  const COUNT_COLORS = ["#fde0ef", "#f1b6da", "#de77ae", "#c51b7d", "#8e0152"];   // PiYG, pink half
+  const COUNT_STEP = 10000;   // class edges on round thousands of pl/ha
+  const MODES = ["logro", "material", "recuento"];
   // Saturated so they pop on the satellite image; none is the blue of SELECTED. The competitor in violet.
   const MATERIAL_COLORS = {
     "ST 9939": "#ff2d95", "ST 9937": "#ffd400", "ST 9741": "#a6ff00", "ST 9833": "#ff7a00",
@@ -197,8 +203,33 @@
     return ratio < LOGRO_LOW ? LOGRO.low : ratio < LOGRO_OK ? LOGRO.mid : LOGRO.ok;
   }
 
+  // Up to five equal classes over the means of this lot, edges on round 10k: the legend reads "150-170k",
+  // and one colour per class (not a gradient) so two units with the same colour are in the same range.
+  function countScale(means) {
+    const vals = Object.values(means || {}).filter((v) => v != null);
+    if (!vals.length) return { bins: [], of: () => LOGRO.none };
+    const lo = Math.floor(Math.min(...vals) / COUNT_STEP) * COUNT_STEP;
+    const hi = Math.max(lo + COUNT_STEP, Math.ceil(Math.max(...vals) / COUNT_STEP) * COUNT_STEP);
+    const n = Math.min(COUNT_COLORS.length, (hi - lo) / COUNT_STEP);
+    const width = Math.ceil((hi - lo) / n / COUNT_STEP) * COUNT_STEP;
+    const bins = [];
+    for (let i = 0; i < n && lo + i * width < hi; i++) bins.push({ from: lo + i * width, to: lo + (i + 1) * width });
+    const colours = bins.length === 1 ? [COUNT_COLORS[2]]
+      : bins.map((_, i) => COUNT_COLORS[Math.round(i * (COUNT_COLORS.length - 1) / (bins.length - 1))]);
+    bins.forEach((b, i) => (b.colour = colours[i]));
+    const of = (v) => (v == null ? LOGRO.none : (bins.find((b) => v < b.to) || bins[bins.length - 1]).colour);
+    return { bins, of };
+  }
+
   // What the legend under the map lists, for the colouring in use.
-  function legend(lot, mode) {
+  function legend(lot, mode, means) {
+    if (mode === "recuento") {
+      const scale = countScale(means);
+      const n = (b) => lot.unidades.filter((u) => means[u.id] != null && scale.of(means[u.id]) === b.colour).length;
+      return [{ colour: LOGRO.none, text: "Sin contar todavía" },
+        ...scale.bins.map((b) => ({ colour: b.colour,
+          text: `${kilo(b.from)} a ${kilo(b.to)} pl/ha de media · ${n(b)} unidad${n(b) === 1 ? "" : "es"}` }))];
+    }
     if (mode === "logro") {
       return [
         { colour: LOGRO.none, text: "Sin contar todavía" },
@@ -235,7 +266,7 @@
     L.tileLayer(ESRI, { maxZoom: 20, maxNativeZoom: 18, attribution: "Esri World Imagery" }).addTo(map);
     ["zones", "checks", "me"].forEach((name, i) => (map.createPane(name).style.zIndex = [410, 420, 650][i]));
     let lotLayer = null, me = null, accuracy = null, bounds = null, checkWidthM = 0, current = null;
-    const unitLayers = new Map(), labels = new Map();
+    const unitLayers = new Map(), labels = new Map(), zoneLabels = new Map();
     // latest counts and mean pl/ha per unit, the colouring and the unit being counted (for repaints)
     const view = { counts: {}, means: {}, mode: "dosis", selected: null };
 
@@ -263,6 +294,8 @@
       unitLayers.clear();
       labels.forEach((t) => t.remove());
       labels.clear();
+      zoneLabels.forEach((t) => t.remove());
+      zoneLabels.clear();
       current = lot;
       lotLayer = L.layerGroup().addTo(map);
       const add = (u, layer) => {
@@ -270,7 +303,12 @@
         layer.addTo(lotLayer);
         unitLayers.set(u.id, layer);
       };
-      lot.unidades.filter((u) => u.tipo === "zona").forEach((u) => add(u, L.geoJSON(u.geom, { pane: "zones" })));
+      lot.unidades.filter((u) => u.tipo === "zona").forEach((u) => {
+        add(u, L.geoJSON(u.geom, { pane: "zones" }));
+        // the zone's mean, written on it in the "recuento" colouring (a point well inside, not the centroid)
+        const p = place({ contorno: u.geom, unidades: [] });
+        if (p) zoneLabels.set(u.id, L.tooltip({ permanent: true, direction: "center", className: "unit-label zone-label" }).setLatLng([p.lat, p.lon]));
+      });
       const widths = [];
       lot.unidades.filter((u) => u.tipo === "check").forEach((u) => {
         const layer = L.geoJSON(u.geom, { pane: "checks" });
@@ -297,6 +335,10 @@
         const m = view.means[u.id];
         fill = n ? logroColour(m != null ? m / u.densidad : null) : LOGRO.none;
         fillOpacity = n ? 0.8 : (check ? 0.35 : 0.2);
+      } else if (view.mode === "recuento") {
+        const m = view.means[u.id];
+        fill = m != null ? view.countScale.of(m) : n ? LOGRO.nodata : LOGRO.none;
+        fillOpacity = m != null ? 0.85 : (check ? 0.35 : 0.2);
       } else if (view.mode === "material" && u.material) {
         fill = view.materialScale.of(u.material);
         fillOpacity = 0.85;
@@ -314,6 +356,7 @@
     function labelText(u) {
       const n = view.counts[u.id] || 0, m = view.means[u.id];
       if (view.mode === "logro") return n ? (m != null ? Math.round(100 * m / u.densidad) + " %" : "✓") : kilo(u.densidad);
+      if (view.mode === "recuento") return m != null ? `${kilo(m)} pl` : n ? "✓" : "—";
       if (view.mode === "material" && u.material) return `${short(u.material)} ${kilo(u.densidad)}` + (n ? ` · ${n}` : "");
       return kilo(u.densidad) + (n ? ` · ${n}` : "");
     }
@@ -324,11 +367,17 @@
       view.means = means || {};
       const scale = doseScale(lot);
       view.materialScale = materialScale(lot);
+      view.countScale = countScale(view.means);
       lot.unidades.forEach((u) => {
         const layer = unitLayers.get(u.id);
         if (layer) layer.setStyle(unitStyle(u, scale));
         const label = labels.get(u.id);
         if (label) label.setContent(labelText(u));
+        const zl = zoneLabels.get(u.id);
+        if (zl) {
+          if (view.mode === "recuento" && view.means[u.id] != null) zl.setContent(labelText(u)).addTo(map);
+          else zl.remove();
+        }
       });
       const sel = view.selected != null && unitLayers.get(view.selected);
       if (sel) sel.bringToFront();
@@ -359,7 +408,7 @@
 
     return {
       draw, paintCounts, setMe,
-      setMode: (mode) => { view.mode = ["logro", "material"].includes(mode) ? mode : "dosis"; repaint(); },
+      setMode: (mode) => { view.mode = MODES.includes(mode) ? mode : "dosis"; repaint(); },
       select: (id) => { if (view.selected !== id) { view.selected = id == null ? null : id; repaint(); } },
       fit: () => { if (bounds) { map.fitBounds(bounds, { padding: [8, 8] }); showLabels(); } },
       center: () => me && map.setView(me.getLatLng(), Math.max(map.getZoom(), 17)),
@@ -367,5 +416,5 @@
     };
   }
 
-  window.CampoMap = { create, locate, contains, legend, place, ambientes, hasMaterials, NODATA: LOGRO.nodata };
+  window.CampoMap = { create, locate, contains, legend, place, ambientes, hasMaterials, MODES, NODATA: LOGRO.nodata };
 })();
