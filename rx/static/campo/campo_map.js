@@ -31,7 +31,7 @@
   // Saturated so they pop on the satellite image; none is the blue of SELECTED. The competitor in violet.
   const MATERIAL_COLORS = {
     "ST 9939": "#ff2d95", "ST 9937": "#ffd400", "ST 9741": "#a6ff00", "ST 9833": "#ff7a00",
-    "DK 73-73": "#9d4dff", "MEZCLA": "#ffffff",
+    "DK 73-73": "#9d4dff", "MEZCLA": "#ffffff", "ST 9939 VIP3": "#ff2d95", "DK 7272": "#00e5ff",
     "Con grafito": "#00e5d4", "Sin grafito": "#008c84", "Test": "#bdbdbd", "Fecha 1": "#ff9ecb",
     "Chorrillo 38 cm": "#ffd400", "Neumática 52 cm": "#ff2d95",   // TESTA soy: two planters side by side
   };
@@ -199,6 +199,12 @@
     materials(lot).forEach((m) => colour.set(m, MATERIAL_COLORS[m] || MATERIAL_SPARE[spare++ % MATERIAL_SPARE.length]));
     return { materials: materials(lot), of: (m) => colour.get(m) || "#cfcfcf" };
   }
+  // IHF JO: the hybrid each count was taken in (lot.hibridos), as a dot where it was taken. Stine first.
+  function hibridoColour(lot, h) {
+    const hibs = [...((lot && lot.hibridos) || [])].sort((a, b) => (/^ST /.test(b) - /^ST /.test(a)) || a.localeCompare(b, "es"));
+    return MATERIAL_COLORS[h] || MATERIAL_SPARE[Math.max(hibs.indexOf(h), 0) % MATERIAL_SPARE.length];
+  }
+
   // Map labels must fit a 5 m strip: "9939", and for the two soy planters only their row spacing, "38 cm".
   function short(material) { return (material || "").replace(/^ST /, "").replace(/^(Chorrillo|Neumática) /, ""); }
 
@@ -269,7 +275,8 @@
     const map = L.map(el, { zoomControl: false, attributionControl: true, maxZoom: 20, zoomSnap: 0.25, zoomDelta: 0.5 });
     L.control.zoom({ position: "topright" }).addTo(map);   // top left holds the colouring switch
     L.tileLayer(ESRI, { maxZoom: 20, maxNativeZoom: 18, attribution: "Esri World Imagery" }).addTo(map);
-    ["zones", "checks", "me"].forEach((name, i) => (map.createPane(name).style.zIndex = [410, 420, 650][i]));
+    ["zones", "checks", "recs", "me"].forEach((name, i) => (map.createPane(name).style.zIndex = [410, 420, 430, 650][i]));
+    let recLayer = null;
     let lotLayer = null, me = null, accuracy = null, bounds = null, checkWidthM = 0, current = null;
     const unitLayers = new Map(), labels = new Map(), zoneLabels = new Map();
     // latest counts and mean pl/ha per unit, the colouring and the unit being counted (for repaints)
@@ -413,6 +420,19 @@
     }
     map.on("zoomend moveend", showLabels);
 
+    // Where each count of a two-hybrid lot was taken, coloured by the hybrid picked: as they pile up, the
+    // limit between the hybrids shows on the map. Other lots draw nothing here.
+    function drawRecs(lot, recs) {
+      if (recLayer) { recLayer.remove(); recLayer = null; }
+      if (!((lot && lot.hibridos) || []).length) return;
+      recLayer = L.layerGroup().addTo(map);
+      (recs || []).filter((r) => r.lat != null && r.hibrido).forEach((r) => {
+        L.circleMarker([r.lat, r.lon], { pane: "recs", radius: 6, color: "#ffffff", weight: 2, fillOpacity: 1,
+          fillColor: hibridoColour(lot, r.hibrido) })
+          .bindTooltip(`${r.hibrido} · ${r.unidad_nombre} · ${nf0.format(r.pl_ha)} pl/ha`).addTo(recLayer);
+      });
+    }
+
     function setMe(lat, lon, acc) {
       const ll = [lat, lon];
       if (!me) {
@@ -426,7 +446,7 @@
     }
 
     return {
-      draw, paintCounts, setMe, setTarget,
+      draw, paintCounts, drawRecs, setMe, setTarget,
       setMode: (mode) => { view.mode = MODES.includes(mode) ? mode : "dosis"; repaint(); },
       select: (id) => { if (view.selected !== id) { view.selected = id == null ? null : id; repaint(); } },
       fit: () => { if (bounds) { map.fitBounds(bounds, { padding: [8, 8] }); showLabels(); } },
@@ -438,6 +458,6 @@
   // Where to walk to for a unit: a point well inside it (the same rule as for the lot).
   function unitPoint(u) { return place({ contorno: u.geom, unidades: [] }); }
 
-  window.CampoMap = { create, locate, contains, legend, place, unitPoint, ambientes, hasMaterials, MODES, REPS_TARGET,
+  window.CampoMap = { create, locate, contains, legend, place, unitPoint, ambientes, hasMaterials, hibridoColour, MODES, REPS_TARGET,
     NODATA: LOGRO.nodata };
 })();

@@ -7,8 +7,8 @@
 (function () {
   "use strict";
   const SEND_FIELDS = ["uuid", "lote_id", "unidad_id", "momento", "estadio", "surcos", "metros", "surco_m",
-    "contadas", "dobles", "fallas", "lat", "lon", "precision_m", "unidad_auto", "en_nucleo", "obs", "tomado_at",
-    "editado_at"];   // a correction made in the tablet: the other side takes it if newer than what it has
+    "contadas", "dobles", "fallas", "lat", "lon", "precision_m", "unidad_auto", "en_nucleo", "obs", "hibrido",
+    "tomado_at", "editado_at"];   // a correction made in the tablet: the other side takes it if newer than what it has
   let running = null;
 
   // Counts not yet sent. A count the backend refused (bad data) waits for the user unless `retryRejected`.
@@ -22,6 +22,7 @@
     for (const r of await pending(retryRejected)) {
       const datos = {};
       SEND_FIELDS.forEach((k) => (datos[k] = r[k] === undefined ? null : r[k]));
+      if (datos.hibrido == null) delete datos.hibrido;   // only lots with two hybrids (IHF JO) say one
       const foto = await DB.get("fotos", r.uuid);
       const res = await backend.sendCount(datos, foto ? foto.blob : null);
       if (res.status === "unreachable") { stop = "unreachable"; break; }   // the rest stays for later
@@ -63,7 +64,7 @@
   }
 
   const PULLED = ["unidad_id", "estadio", "surcos", "metros", "surco_m", "contadas", "dobles", "fallas", "obs",
-    "unidad_auto", "en_nucleo"];
+    "hibrido", "unidad_auto", "en_nucleo"];
 
   // Corrections made elsewhere (the PC corrects in the cloud, 1/12): applied to the counts this tablet already
   // sent, so it shows what the PC has. A count still waiting to go up keeps the tablet's version (its change

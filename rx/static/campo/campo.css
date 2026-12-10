@@ -215,6 +215,12 @@ body[data-cultivo="maiz"] .field.maiz-only { display: flex; }
 /* legend swatches */
 .sw.fill { border-color: var(--linea); }
 .sw.sel { background: transparent; border: 3px solid var(--yo); }
+.sw.dot { width: 14px; height: 14px; border-radius: 50%; border: 2px solid #fff; }
+/* IHF JO: which hybrid the count was taken in */
+.hib-chip { display: inline-flex; align-items: center; gap: 8px; flex: 1 1 0; justify-content: center; }
+#paso-hib[hidden] { display: none; }   /* .paso sets display: lots with one hybrid show nothing */
+#paso-hib .paso-t .hint { font-weight: 400; font-size: 13px; }
+.hib-dot { width: 12px; height: 12px; border-radius: 50%; border: 2px solid #fff; flex: none; }
 .tema-btn { font-family: var(--body); min-width: 46px; }
 
 /* white background for full sun; the map keeps more of the satellite image */
@@ -262,10 +268,11 @@ html[data-tema="claro"] .key:active { color: var(--blanco); }
 /* ---- count without scrolling, in both orientations: keypad on the left; the number, pl/ha and Guardar on
    the right; what to count in one line under it. Steps 1 and 2, photo and extras follow below. ----------- */
 .ficha { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); column-gap: 12px; row-gap: 8px;
-  grid-template-areas: "head head" "where where" "keys cnt" "keys res" "keys save" "keys dm" "err err"
+  grid-template-areas: "head head" "where where" "hib hib" "keys cnt" "keys res" "keys save" "keys dm" "err err"
     "reps reps" "mues mues" "extras extras" "mas mas" "foto foto"; }
 .ficha-head { grid-area: head; }
 .ficha #where { grid-area: where; }
+.ficha #paso-hib { grid-area: hib; padding-top: 0; border-top: 0; }
 .ficha section[aria-labelledby="paso-3"], .ficha .count-row { display: contents; }
 .ficha #paso-3 { display: none; }
 .ficha .keypad { grid-area: keys; align-self: start; }

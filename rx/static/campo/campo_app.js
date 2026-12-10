@@ -38,7 +38,7 @@
   };
 
   const state = { lot: null, pos: null, posAt: 0, manualUnit: false, hold: null, preset: null, photo: null, watch: null,
-    map: null, reach: null, mapMode: "dosis", editing: null };
+    map: null, reach: null, mapMode: "dosis", editing: null, hibrido: null };
 
   // ------------------------------------------------------------------ helpers --
   function toast(text, kind) {
@@ -587,6 +587,7 @@
       : `Referencias: ${rows.length} ${shown === "material" ? (machines ? "máquinas" : "híbridos") : "dosis"}` + (many ? " (tocá para ver)" : "");
     if (!keepFold) $("legend-box").open = !many;
     if (lot.unidades.some((u) => u.tipo === "check")) row("hex", null, "Check: punteado = sin contar, borde blanco = contado; la línea fina de adentro es el núcleo seguro");
+    hibridosOf(lot).forEach((h) => row("dot", window.CampoMap.hibridoColour(lot, h), `Recuento en ${h}`));
     row("sel", null, "La unidad donde estás contando");
     row("me", null, "Vos (el círculo es la precisión del GPS)");
   }
@@ -680,7 +681,40 @@
     compute();
   }
 
+  // ------------------------------------------------- hybrid of the count (IHF JO) --
+  // A lot sown with two hybrids whose limit nobody knows: every count says which one it was taken in.
+  // Nothing is picked beforehand and the choice never carries to the next count (30/11: a choice that
+  // stayed fixed went into the next unit's counts).
+  function hibridosOf(lot) { return (lot && lot.hibridos) || []; }
+
+  function renderHibridos() {
+    const hibs = hibridosOf(state.lot), box = $("hib-chips");
+    $("paso-hib").hidden = !hibs.length;
+    box.replaceChildren();
+    hibs.forEach((h) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "chip hib-chip" + (state.hibrido === h ? " is-on" : "");
+      b.setAttribute("aria-pressed", String(state.hibrido === h));
+      b.textContent = h;
+      const dot = document.createElement("i");
+      dot.className = "hib-dot";
+      dot.style.background = window.CampoMap.hibridoColour(state.lot, h);
+      b.prepend(dot);
+      b.addEventListener("click", () => { state.hibrido = h; $("form-error").hidden = true; renderHibridos(); });
+      box.appendChild(b);
+    });
+  }
+
+  function hibridoMissing(lot) {
+    const hibs = hibridosOf(lot);
+    return hibs.length && !hibs.includes(state.hibrido)
+      ? `Elegí el híbrido donde contaste: ${hibs.join(" o ")}.` : null;
+  }
+
   function clearCount() {
+    state.hibrido = null;
+    renderHibridos();
     ["f-contadas", "f-dobles", "f-fallas", "f-obs"].forEach((id) => ($(id).value = ""));
     state.photo = null;
     $("f-foto").value = "";
@@ -902,6 +936,7 @@
     $("hud-logro").textContent = ratios.length ? Math.round(100 * mean(ratios)) + " %" : "—";
     renderNext();
     state.map.paintCounts(lot, counts, means);
+    state.map.drawRecs(lot, recs);
     renderLegend(lot, true);   // the "counted elsewhere" row depends on this lot's counts
     $("recs-n").textContent = recs.length ? `(${recs.length})` : "";
     renderAvance(lot, recs, counts);
@@ -915,7 +950,7 @@
       const amb = state.ambientes.get(r.unidad_id);
       if (amb) li.querySelector(".amb").textContent = amb;
       else li.querySelector(".amb").remove();
-      li.querySelector("b").textContent = r.unidad_nombre;
+      li.querySelector("b").textContent = r.unidad_nombre + (r.hibrido ? " · " + r.hibrido : "");
       li.querySelector(".v").textContent = `${nf0.format(r.pl_ha)} pl/ha · ${obj}`;
       li.querySelector(".rec-sub").textContent = `${when(r.tomado_at)} · ${r.contadas} pl en ${r.surcos}×${String(r.metros).replace(".", ",")} m` +
         (r.estadio ? " · " + r.estadio : "") + (r.has_foto ? " · foto" : "") + (r.lat == null ? " · sin GPS" : "") +
@@ -1165,6 +1200,8 @@
     if (!Number.isInteger(surcos) || !inRange(surcos, LIMITS.surcos)) return formError("Surcos: entre 1 y 10.");
     if (!inRange(metros, LIMITS.metros)) return formError("Metros: entre 0,5 y 100.");
     if (!inRange(surco, LIMITS.surco)) return formError("Distancia entre surcos: entre 0,15 y 1,2 m.");
+    const noHib = hibridoMissing(lot);
+    if (noHib) { $("paso-hib").scrollIntoView({ behavior: "smooth", block: "center" }); return formError(noHib); }
     // A fix older than this is not where the count was taken (the GPS may have stopped updating).
     const pos = state.pos && Date.now() - state.posAt < STALE_GPS_MS ? state.pos : null;
     const hit = pos ? window.CampoMap.locate(lot, pos.lat, pos.lon) : { unidad: null, en_nucleo: null };
@@ -1177,6 +1214,7 @@
       lat: pos ? pos.lat : null, lon: pos ? pos.lon : null, precision_m: pos ? Math.round(pos.acc * 10) / 10 : null,
       unidad_auto: !state.manualUnit && inUnit, en_nucleo: inUnit ? hit.en_nucleo : null,
       obs: $("f-obs").value.trim() || null, tomado_at: localISO(new Date()),
+      ...(hibridosOf(lot).length ? { hibrido: state.hibrido } : {}),
       // local only
       pl_ha: plantsPerHa(Number(contadas), surcos, metros, surco), unidad_nombre: u.nombre, densidad: u.densidad,
       has_foto: !!state.photo, synced: false, error: null, saved_ms: Date.now(),
@@ -1290,6 +1328,8 @@
     $("f-fallas").value = r.fallas == null ? "" : r.fallas;
     $("f-obs").value = r.obs || "";
     $("f-estadio").value = r.estadio || "";
+    state.hibrido = r.hibrido || null;
+    renderHibridos();
     state.photo = null;
     const foto = await DB.get("fotos", r.uuid);
     $("f-foto-prev").hidden = !foto;
@@ -1319,6 +1359,8 @@
     if (!Number.isInteger(surcos) || !inRange(surcos, LIMITS.surcos)) return formError("Surcos: entre 1 y 10.");
     if (!inRange(metros, LIMITS.metros)) return formError("Metros: entre 0,5 y 100.");
     if (!inRange(surco, LIMITS.surco)) return formError("Distancia entre surcos: entre 0,15 y 1,2 m.");
+    const noHib = hibridoMissing(state.lot);
+    if (noHib) return formError(noHib);
     const moved = u.id !== r.unidad_id;
     Object.assign(r, {
       unidad_id: u.id, unidad_nombre: u.nombre, densidad: u.densidad, estadio: $("f-estadio").value || null,
@@ -1326,6 +1368,7 @@
       dobles: $("f-dobles").value === "" ? null : Number($("f-dobles").value),
       fallas: $("f-fallas").value === "" ? null : Number($("f-fallas").value),
       obs: $("f-obs").value.trim() || null, pl_ha: plantsPerHa(Number(contadas), surcos, metros, surco),
+      ...(hibridosOf(state.lot).length ? { hibrido: state.hibrido } : {}),
       // another unit: whether its GPS fell in that unit's safe core, recomputed from where it was taken
       unidad_auto: moved ? false : r.unidad_auto,
       en_nucleo: moved ? (r.lat != null && u.nucleo ? window.CampoMap.contains(u.nucleo, r.lat, r.lon) : null) : r.en_nucleo,
