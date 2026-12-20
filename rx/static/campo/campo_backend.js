@@ -8,6 +8,7 @@
   const WAIT_MS = 8000;   // weak signal: give up on this request and try again later
   const REFRESH_MARGIN_S = 60;
   const SESSION_KEY = "nube_sesion";
+  const CLOCK_MAX_TRIP_MS = 5000;   // slower than this, the round trip itself blurs the clock comparison
 
   class Unreachable extends Error {}
   class NeedsAuth extends Error {}
@@ -181,6 +182,23 @@
           return { status: "rejected", message: msg };
         } catch (err) {
           return status(err);
+        }
+      },
+      // How far the tablet clock is from the server's, in ms (> 0: the tablet is ahead), or null if it cannot
+      // be told (no answer, or a request too slow for the comparison to mean anything). Counts keep the
+      // tablet's time, so a clock off by hours puts them on the wrong day (supabase_seguridad.sql recorrida_ahora).
+      async clock() {
+        try {
+          const t0 = Date.now();
+          const res = await call("/rest/v1/rpc/recorrida_ahora", {
+            method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+          });
+          const t1 = Date.now();
+          if (!res.ok || t1 - t0 > CLOCK_MAX_TRIP_MS) return null;
+          const server = Number(await res.json());
+          return Number.isFinite(server) && server > 0 ? Math.round((t0 + t1) / 2 - server) : null;
+        } catch (err) {
+          return null;
         }
       },
       // Corrections made elsewhere (the PC writes them in the cloud): this user's counts with editado_at

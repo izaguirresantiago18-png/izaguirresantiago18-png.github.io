@@ -23,6 +23,10 @@
   const M2_PER_HA = 10000;
   // Same limits as the server (rx_app/campo/recuentos.py): a count saved here is never refused there.
   const LIMITS = { surcos: [1, 10], metros: [0.5, 100], surco: [0.15, 1.2] };
+  // Same as the PC (rx_app/campo/recuentos.py) and the cloud (supabase_seguridad.sql): a count saved here
+  // with a fix or a date they refuse would wait in the tablet forever.
+  const GPS_BOX = { lat: [-56, -21], lon: [-74, -53] };
+  const MIN_TOMADO = "2026-01-01";
   const nf0 = new Intl.NumberFormat("es-AR", { maximumFractionDigits: 0 });
   const nf1 = new Intl.NumberFormat("es-AR", { maximumFractionDigits: 1 });
 
@@ -741,9 +745,10 @@
 
   function mean(vals) { return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null; }
 
-  // CV % of the repetitions; needs two.
+  // CV % of the repetitions, only from MIN_N_FIRME (rx_app/campo/calc.py: with 2 counts the CV is noise).
+  const MIN_N_FIRME = 3;
   function cv(vals) {
-    if (vals.length < 2) return null;
+    if (vals.length < MIN_N_FIRME) return null;
     const m = mean(vals);
     const sd = Math.sqrt(vals.reduce((a, v) => a + (v - m) ** 2, 0) / (vals.length - 1));
     return m ? 100 * sd / m : null;
@@ -876,7 +881,9 @@
       const vals = mine.map((r) => r.pl_ha), m = mean(vals), c = cv(vals);
       const stats = document.createElement("span");
       stats.className = "u-stats";
-      stats.innerHTML = "Media <b></b> · <span class='p'></span>" + (c == null ? "" : " · CV <span class='c'></span>");
+      const faltan = MIN_N_FIRME - mine.length;   // the counter sees it standing in the check, where it is cheap to fix
+      stats.innerHTML = "Media <b></b> · <span class='p'></span>" + (c == null ? "" : " · CV <span class='c'></span>")
+        + (faltan > 0 ? ` · faltan ${faltan} para dato firme` : "");
       stats.querySelector("b").textContent = nf0.format(m);
       stats.querySelector(".p").textContent = `${pct(m, u.densidad)} ${lot.cultivo === "maiz" ? "de logro" : "del objetivo"}`;
       if (c != null) stats.querySelector(".c").textContent = c.toFixed(1).replace(".", ",") + " %";
@@ -897,7 +904,8 @@
     add("span", surcos === 1 ? " de " : " en cada uno de ");
     add("b", `${surcos} surco${surcos === 1 ? "" : "s"}`);
     const area = surcos * metros * surco;
-    if (area > 0) add("small", `= ${nf1.format(area)} m² a ${String(surco).replace(".", ",")} m entre surcos`);
+    if (area > 0) add("small", `= ${nf1.format(area)} m² a ${String(surco).replace(".", ",")} m entre surcos`
+      + ` · cada planta vale ${nf0.format(10000 / area)} pl/ha`);   // the sample's resolution (B9)
     // the same, one line, next to the keypad (portrait): what to count without scrolling up to step 1
     $("dock-muestra").textContent = surcos > 0 && metros > 0
       ? `En ${String(metros).replace(".", ",")} m de ${surcos} surco${surcos === 1 ? "" : "s"} · ${String(surco).replace(".", ",")} m entre surcos` : "";
@@ -1025,6 +1033,10 @@
   }
 
   function onPosition(pos) {
+    if (!inRange(pos.lat, GPS_BOX.lat) || !inRange(pos.lon, GPS_BOX.lon)) {   // e.g. 0, 0 before a real fix
+      setGps("Buscando…", "bad", "El GPS dio una posición fuera de Argentina: esperando una buena");
+      return;
+    }
     state.pos = pos;
     state.posAt = Date.now();
     setGps(`±${Math.round(pos.acc)} m`, pos.acc > GOOD_GPS_M ? "bad" : "", `GPS ±${Math.round(pos.acc)} m`);
@@ -1196,6 +1208,9 @@
     const contadas = $("f-contadas").value, surcos = Number($("f-surcos").value), metros = Number($("f-metros").value);
     const surco = Number($("f-surco").value);
     if (!u) return formError("Elegí la unidad donde contaste (tocala en el mapa o en la lista).");
+    if (Date.now() < Date.parse(MIN_TOMADO)) {
+      return formError("La fecha de la tablet está mal: corregila en Ajustes → Fecha y hora antes de cargar.");
+    }
     if (contadas === "" || !Number.isInteger(Number(contadas)) || Number(contadas) < 0) return formError("Cargá las plantas contadas (número entero).");
     if (!Number.isInteger(surcos) || !inRange(surcos, LIMITS.surcos)) return formError("Surcos: entre 1 y 10.");
     if (!inRange(metros, LIMITS.metros)) return formError("Metros: entre 0,5 y 100.");
@@ -1462,8 +1477,28 @@
     await afterSync(result, quiet);
   }
 
+  // A tablet clock off by more than this gets a warning that stays until it is fixed: the counts keep that time.
+  const CLOCK_TOLERANCE_MS = 5 * 60 * 1000;
+
+  function clockOffText(skew) {
+    const min = Math.round(Math.abs(skew) / 60000);
+    const amount = min >= 120 ? `${Math.round(min / 60)} horas` : `${min} minutos`;
+    return `El reloj de la tablet está ${amount} ${skew > 0 ? "adelantado" : "atrasado"}: corregilo en Ajustes → ` +
+      "Fecha y hora (activá «Fecha y hora automáticas»). Los recuentos se guardan con la hora de la tablet.";
+  }
+
+  async function checkClock() {
+    if (!BACKEND.clock) return;
+    const skew = await BACKEND.clock();
+    if (skew == null) return;   // no comparison this time: keep what was shown
+    const off = Math.abs(skew) > CLOCK_TOLERANCE_MS;
+    $("reloj").hidden = !off;
+    if (off) $("reloj").textContent = clockOffText(skew);
+  }
+
   async function afterSync(r, quiet) {
     await refreshPending();
+    if (r.stop !== "unreachable" && r.stop !== "unpaired") await checkClock();
     if (state.lot && lotView()) await renderRecs();
     else if (!$("view-lotes").hidden) await renderLots();
     if (r.stop === "unpaired") {
