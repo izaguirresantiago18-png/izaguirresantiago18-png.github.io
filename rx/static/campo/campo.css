@@ -3,7 +3,8 @@
 /* Raleway ships old-style figures (3, 4, 5, 7, 9 drop below the line): lining and equal-width figures
    everywhere, so counts, pl/ha and % read level and line up while they change. */
 body.campo { font-size: 16px; font-variant-numeric: lining-nums tabular-nums; }
-.campo-bar { gap: 12px; padding: 8px 16px; position: sticky; top: 0; z-index: 1100; background: var(--fondo); }   /* above Leaflet's controls (1000) */
+/* flex, not the three columns of the PC's header (.topbar in rx.css): those cut the buttons off on a phone */
+.campo-bar { display: flex; min-height: 0; gap: 12px; padding: 8px 16px; position: sticky; top: 0; z-index: 1100; background: var(--fondo); }   /* above Leaflet's controls (1000) */
 .campo-bar .brand { font-size: 22px; gap: 8px; }
 /* the program's logo brings its own dark chip, so it reads on both backgrounds */
 .brand img.logo-sp { background: none; padding: 0; }
@@ -19,8 +20,6 @@ body.campo { font-size: 16px; font-variant-numeric: lining-nums tabular-nums; }
 .campo-page { padding: 16px; }
 .mono { font-family: ui-monospace, monospace; word-break: break-all; }
 .code { font-family: var(--title); font-size: 34px; letter-spacing: 4px; color: var(--led); }
-.pc-panel { margin: 16px; border: 1px solid var(--led); }
-.pc-panel ol { margin: 0 0 8px; padding-left: 20px; line-height: 1.7; }
 
 /* lot list */
 .region { margin: 0 0 22px; }
@@ -147,7 +146,7 @@ body[data-cultivo="maiz"] .maiz-only { display: grid; }
 .ficha .where { margin: 0; padding: 8px 10px; font-size: 14px; }
 .u-reps { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-height: 28px; }
 .rep { font-size: 13px; padding: 4px 8px; border: 1px solid var(--led); background: color-mix(in srgb, var(--led) 18%, transparent); }
-.rep.next { border-style: dashed; border-color: var(--linea); background: transparent; color: var(--tinta-suave); }
+.rep-next { border-style: dashed; border-color: var(--linea); background: transparent; color: var(--tinta-suave); }
 .u-stats { font-size: 13px; color: var(--tinta); margin-left: 4px; }
 .u-stats b { font-family: var(--title); font-size: 20px; font-weight: 700; }
 .count-row { display: flex; gap: 14px; align-items: flex-end; flex-wrap: wrap; }

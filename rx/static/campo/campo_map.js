@@ -210,6 +210,7 @@
 
   function logroColour(ratio) {
     if (ratio == null) return LOGRO.nodata;
+    ratio = Math.round(100 * ratio) / 100;        // the class of the figure that is printed (implantacion.logro_class)
     return ratio < LOGRO_LOW ? LOGRO.low : ratio < LOGRO_OK ? LOGRO.mid : LOGRO.ok;
   }
 
@@ -274,7 +275,7 @@
     // what lets the density labels fit on 0.45 ha hexagons.
     const map = L.map(el, { zoomControl: false, attributionControl: true, maxZoom: 20, zoomSnap: 0.25, zoomDelta: 0.5 });
     L.control.zoom({ position: "topright" }).addTo(map);   // top left holds the colouring switch
-    L.tileLayer(ESRI, { maxZoom: 20, maxNativeZoom: 18, attribution: "Esri World Imagery" }).addTo(map);
+    L.tileLayer(ESRI, { maxZoom: 20, maxNativeZoom: 18, attribution: "Powered by Esri · Esri, Vantor, Earthstar Geographics, and the GIS User Community" }).addTo(map);
     ["zones", "checks", "recs", "me"].forEach((name, i) => (map.createPane(name).style.zIndex = [410, 420, 430, 650][i]));
     let recLayer = null;
     let lotLayer = null, me = null, accuracy = null, bounds = null, checkWidthM = 0, current = null;

@@ -4,10 +4,10 @@
 // 2. Background sync: when Chrome sees signal again it wakes this worker, which sends the pending counts
 //    to the PC even if the app is closed (campo_sync.js, shared with the page).
 "use strict";
-const VERSION = "ed2714ff3ace";
+const VERSION = "5ed58973c1d0";
 const CACHE = "campo-" + VERSION;
 const APP_URL = "/campo/";
-const ASSETS = ["/rx/static/rx.css", "/rx/static/vendor/leaflet.css", "/rx/static/vendor/leaflet.js", "/rx/static/campo/campo_db.js", "/rx/static/campo/campo_backend.js", "/rx/static/campo/campo_sync.js", "/rx/static/campo/campo_map.js", "/rx/static/campo/campo_app.js", "/rx/static/campo/campo.css", "/rx/static/logo_stine_agronomia.png", "/rx/static/logo_semilla_plantada.png", "/rx/static/campo/icono_192.png", "/rx/static/campo/icono_512.png", "/rx/static/fonts/Zuume-Bold.woff2", "/rx/static/fonts/Zuume-Regular.woff2", "/rx/static/fonts/Raleway-Regular.woff2", "/rx/static/fonts/Raleway-SemiBold.woff2", "/rx/static/fonts/Raleway-Bold.woff2", "/rx/static/fonts/Abolition-W00-Regular.woff2"];
+const ASSETS = ["/rx/static/rx.css", "/rx/static/vendor/leaflet.css", "/rx/static/vendor/leaflet.js", "/rx/static/campo/campo_db.js", "/rx/static/campo/campo_backend.js", "/rx/static/campo/campo_sync.js", "/rx/static/campo/campo_calc.js", "/rx/static/campo/campo_export.js", "/rx/static/campo/campo_map.js", "/rx/static/campo/campo_app.js", "/rx/static/campo/campo.css", "/rx/static/logo_stine_agronomia.png", "/rx/static/logo_semilla_plantada.png", "/rx/static/campo/icono_192.png", "/rx/static/campo/icono_512.png", "/rx/static/fonts/Zuume-Bold.woff2", "/rx/static/fonts/Zuume-Regular.woff2", "/rx/static/fonts/Raleway-Regular.woff2", "/rx/static/fonts/Raleway-SemiBold.woff2", "/rx/static/fonts/Raleway-Bold.woff2", "/rx/static/fonts/Abolition-W00-Regular.woff2"];
 const BACKEND_CFG = {"anonKey": "sb_publishable_I8HZTXeDp6CsHunMeThAig_gbRfJdHW", "campana": "26-27", "kind": "nube", "url": "https://uvqmghntoklecpacjygx.supabase.co"};
 const SYNC_TAG = "recuentos";
 const NETWORK_WAIT_MS = 4000;   // weak signal in the field: do not hang, fall back to the cache
@@ -53,9 +53,11 @@ async function networkFirst(request, cacheKey) {
   try {
     // no-cache: ask the server every time, never a page the browser kept from before a publish
     const response = await withTimeout(fetch(cacheKey || request, { cache: "no-cache" }), NETWORK_WAIT_MS);
-    // An unpaired tablet is sent to /campo/vincular: a navigation cannot take a followed redirect.
+    // A page that redirects (the server's login) is passed on as a redirect: a navigation cannot take a followed one.
     if (response.redirected) return Response.redirect(response.url, 302);
-    if (response.ok) await cache.put(cacheKey || request, response.clone());
+    // The server answered, but not with the app (it is down, or half way through a publish): the tablet has its own.
+    if (!response.ok) return await cache.match(cacheKey || request, { ignoreSearch: true }) || response;
+    await cache.put(cacheKey || request, response.clone());
     return response;
   } catch (err) {
     const cached = await cache.match(cacheKey || request, { ignoreSearch: true });

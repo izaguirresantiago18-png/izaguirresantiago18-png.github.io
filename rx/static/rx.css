@@ -125,6 +125,10 @@ tr.is-selected td { box-shadow: inset 2px 0 0 var(--led); }
 .rx-legend { background: var(--fondo); color: var(--tinta); padding: 8px 12px; font-size: 12px; line-height: 1.7; border: 1px solid var(--linea); }
 .rx-legend i { display: inline-block; width: 12px; height: 12px; margin-right: 8px; vertical-align: -1px; border: 1px solid var(--linea); }
 .leaflet-container { font-family: var(--body); }
+/* The imagery's credit is long: one line on the map and whole with a tap or the mouse, as Esri's own library does */
+.leaflet-bottom { max-width: 100%; }
+.leaflet-control-attribution { box-sizing: border-box; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.leaflet-control-attribution:hover { white-space: normal; }
 /* check labels are permanent tooltips too: they must stay transparent, dark text on the white LED */
 .leaflet-tooltip:not(.rx-check-label) { background: var(--fondo); color: var(--tinta); border: 1px solid var(--led); }
 .leaflet-tooltip-top:before { border-top-color: var(--led); }

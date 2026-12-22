@@ -15,34 +15,27 @@
   // A count is done once the other side has it: sent to the PC/cloud, or shared as a file (archivo mode).
   const isDone = (r) => (BACKEND.manual ? !!r.exportado_at : !!r.synced);
   const $ = (id) => document.getElementById(id);
+  const { countsFile, download } = window.CampoExport;
+  const {
+    LIMITS, GPS_BOX, MIN_TOMADO, MIN_N_FIRME, uuid4, localISO, when, plantsPerHa, kilo,
+    metresBetween, bearing, fold, cropOf, presetsOf, presetOf, defaultPreset, milesimaM, presetMetros,
+    chipLabel, byTime, stand, standCv, logro, sameSpot, pct, inRange, isOdd, regionLabel, productName,
+  } = window.CampoCalc;
   const GOOD_GPS_M = 15;
   const STALE_GPS_MS = 120000;
   const LIST_RESORT_M = 150;
   const AUTO_SYNC_MS = 60000;   // while the app is open and something is waiting, try the PC this often
   const PHOTO_MAX_PX = 1600, PHOTO_QUALITY = 0.8;
-  const M2_PER_HA = 10000;
-  // Same limits as the server (rx_app/campo/recuentos.py): a count saved here is never refused there.
-  const LIMITS = { surcos: [1, 10], metros: [0.5, 100], surco: [0.15, 1.2] };
-  // Same as the PC (rx_app/campo/recuentos.py) and the cloud (supabase_seguridad.sql): a count saved here
-  // with a fix or a date they refuse would wait in the tablet forever.
-  const GPS_BOX = { lat: [-56, -21], lon: [-74, -53] };
-  const MIN_TOMADO = "2026-01-01";
   const nf0 = new Intl.NumberFormat("es-AR", { maximumFractionDigits: 0 });
   const nf1 = new Intl.NumberFormat("es-AR", { maximumFractionDigits: 1 });
 
-  // After saving a count the unit stays put (the next repetition is usually in the same place): the GPS
+  // After saving a count the unit stays put (the next repetition is a few steps away, in the same unit): the GPS
   // only moves you to another unit if it puts you inside another check, or you walked this far away.
   const HOLD_RELEASE_M = 40;
+  const WALK_M = 20;   // between repetitions: past what the GPS can miss, and several fit in a check
   const LEGEND_OPEN_MAX = 6;   // dose rows that fit under the map without hiding the count card
-  // What is usually counted in each crop, the first one by default. Maize 1/1000 ha = 10 m2 over the row
-  // spacing (19,2 m at 0,52 m); soy 1 row of 5 m (1/12). A change is remembered for every lot of that crop.
-  const PRESETS = {
-    maiz: [{ key: "milesima", surcos: 1 }, { key: "1x10", surcos: 1, metros: 10 }, { key: "2x5", surcos: 2, metros: 5 }],
-    soja: [{ key: "1x5", surcos: 1, metros: 5 }, { key: "2x5", surcos: 2, metros: 5 }, { key: "1x10", surcos: 1, metros: 10 }],
-  };
-
   const state = { lot: null, pos: null, posAt: 0, manualUnit: false, hold: null, preset: null, photo: null, watch: null,
-    map: null, reach: null, mapMode: "dosis", editing: null, hibrido: null };
+    map: null, reach: null, mapMode: "dosis", editing: null, hibrido: null, photoJob: null, photoUrl: null, saving: false };
 
   // ------------------------------------------------------------------ helpers --
   function toast(text, kind) {
@@ -54,31 +47,7 @@
     toast.t = setTimeout(() => (el.hidden = true), kind === "error" ? 8000 : 3500);
   }
 
-  function uuid4() {
-    // crypto.randomUUID needs a secure context; getRandomValues works everywhere.
-    const b = crypto.getRandomValues(new Uint8Array(16));
-    b[6] = (b[6] & 0x0f) | 0x40;
-    b[8] = (b[8] & 0x3f) | 0x80;
-    const h = Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
-    return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
-  }
-
-  function localISO(d) {
-    const off = -d.getTimezoneOffset(), sign = off >= 0 ? "+" : "-", pad = (n) => String(Math.abs(n)).padStart(2, "0");
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:` +
-      `${pad(d.getSeconds())}${sign}${pad(Math.trunc(off / 60))}:${pad(off % 60)}`;
-  }
-
-  function when(iso) { return iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)} ${iso.slice(11, 16)}` : ""; }
-
-  function plantsPerHa(contadas, surcos, metros, surcoM) {
-    const area = surcos * metros * surcoM;
-    return area > 0 && contadas >= 0 ? contadas / area * M2_PER_HA : null;
-  }
-
   function objectiveLabel(lot) { return lot.cultivo === "maiz" ? "de logro" : "del objetivo"; }
-
-  function kilo(v) { return Math.round(v / 1000) + "k"; }
 
   function button(text, onClick, secondary) {
     const b = document.createElement("button");
@@ -98,11 +67,6 @@
   }
   function localSet(key, value) {
     try { localStorage.setItem(key, value); } catch (e) { /* not remembered: see localGet */ }
-  }
-
-  function metresBetween(a, b) {
-    const k = Math.PI / 180, x = (b.lon - a.lon) * k * Math.cos((a.lat + b.lat) / 2 * k), y = (b.lat - a.lat) * k;
-    return Math.sqrt(x * x + y * y) * 6371000;
   }
 
   // A short buzz when the GPS moves you into another unit, so you notice without looking at the screen.
@@ -206,11 +170,11 @@
     return false;
   }
 
-  // PC: the tablet is not paired, go to the pairing page. Cloud: the session is over; never take the screen
-  // away in the middle of a lot, just offer to log in again (the counts keep being saved in the tablet).
+  // The session is over; never take the screen away in the middle of a lot (the counts keep being saved
+  // in the tablet). Cloud: offer to log in again. PC: say so; the login is the PC app's own page.
   function askAuth(message) {
-    if (BACKEND.kind === "pc") { location.href = CFG.scope + "vincular"; return; }
     reached(false);
+    if (BACKEND.kind === "pc") { toast(message || "Iniciá sesión en la app de la PC.", "error"); return; }
     const btn = $("btn-relogin");
     if (btn.hidden) toast(message || "Iniciá sesión para enviar los recuentos.", "error");
     btn.hidden = false;
@@ -236,7 +200,7 @@
       box.innerHTML = `<p class="hint">Todavía no hay lotes en la tablet: abrí la recorrida con conexión a ${W.where} (se bajan solos).</p>`;
       return;
     }
-    const pos = state.pos && Date.now() - state.posAt < STALE_GPS_MS ? state.pos : null;
+    const pos = freshPos();
     state.listPos = pos;
     const rows = lots.map((l) => lotRow(l, down.get(l.id), all, recs, pos));
     const here = rows.find((r) => r.inside);
@@ -275,8 +239,6 @@
     rest.forEach((r) => { if (!regions.includes(r.l.region)) regions.push(r.l.region); });
     regions.forEach((region) => group(region, rest.filter((r) => r.l.region === region)));
   }
-
-  function fold(text) { return String(text || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim(); }
 
   // One lot with its state: sin bajar, sin empezar, en curso, completo (every unit with its repetitions), and
   // what is missing (units short of their repetitions, how many repetitions in all).
@@ -364,7 +326,7 @@
       state.lotsMap = L.map($("lotes-mapa"), { zoomControl: false, attributionControl: true, maxZoom: 18 });
       L.control.zoom({ position: "topright" }).addTo(state.lotsMap);
       L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-        { maxZoom: 18, attribution: "Esri World Imagery" }).addTo(state.lotsMap);
+        { maxZoom: 18, attribution: "Powered by Esri · Esri, Vantor, Earthstar Geographics, and the GIS User Community" }).addTo(state.lotsMap);
       state.lotsLayer = L.layerGroup().addTo(state.lotsMap);
     }
     const map = state.lotsMap;
@@ -423,10 +385,6 @@
     }));
   }
 
-  function regionLabel(region) {
-    return String(region).toLowerCase().replace(/(^|[\s-])(\p{L})/gu, (m, sep, c) => sep + c.toUpperCase());   // CÓRDOBA NORTE -> Córdoba Norte
-  }
-
   function showMapCard(row) {
     state.lotsMapSel = row.l.id;
     const card = $("lotes-mapa-card");
@@ -463,16 +421,6 @@
     box.appendChild(linkButton("Cómo llegar", pin.url));
     box.appendChild(linkButton("Compartir",
       "https://wa.me/?text=" + encodeURIComponent(`Lote ${lot.nombre} (${shown}): ${pin.url}`)));
-  }
-
-  // Product names as the brand writes them: soy with STINE (the base says «ST 46EA23»), maize with ST and
-  // vip3 in lower case. Anything else (a competitor, a mix) is shown as it came.
-  function productName(material, cultivo) {
-    const m = String(material || "").trim();
-    if (cultivo !== "maiz" && /^\d{2}[A-Z]{2}\d{2}\b/.test(m)) return "STINE " + m;   // a bare soy code: 48EC53
-    if (!/^ST\s/i.test(m) || /^STINE\s/i.test(m)) return m;
-    const rest = m.replace(/^ST\s+/i, "").replace(/\bVIP3\b/gi, "vip3");
-    return (cultivo === "maiz" ? "ST " : "STINE ") + rest;
   }
 
   // -------------------------------------------------------------------- lot --
@@ -512,9 +460,7 @@
     renderLegend(lot);
     await renderRecs();
     startGps();
-    if (state.pos) onPosition(state.pos);
-    else if (!state.manualUnit) showWhere(null);
-    compute();
+    followGps();
   }
 
   function fillUnits(lot) {
@@ -614,21 +560,6 @@
     clearCount();
   }
 
-  function cropOf(lot) { return lot.cultivo === "maiz" ? "maiz" : "soja"; }
-  function presetsOf(lot) { return PRESETS[cropOf(lot)]; }
-  function presetOf(lot, key) { return presetsOf(lot).find((p) => p.key === key); }
-  function defaultPreset(lot) { return presetsOf(lot)[0].key; }
-
-  function milesimaM(surco) { return surco > 0 ? Math.round(100 / surco) / 10 : null; }
-
-  function presetMetros(p, surco) { return p.key === "milesima" ? milesimaM(surco) : p.metros; }
-
-  function chipLabel(p, surco) {
-    const m = presetMetros(p, surco);
-    const base = `${p.surcos} surco${p.surcos === 1 ? "" : "s"} × ${m == null ? "—" : String(m).replace(".", ",")} m`;
-    return p.key === "milesima" ? `${base} (1/1000 ha)` : base;
-  }
-
   function renderChips(lot) {
     const box = $("muestra-chips");
     box.innerHTML = "";
@@ -720,9 +651,7 @@
     state.hibrido = null;
     renderHibridos();
     ["f-contadas", "f-dobles", "f-fallas", "f-obs"].forEach((id) => ($(id).value = ""));
-    state.photo = null;
-    $("f-foto").value = "";
-    $("f-foto-prev").hidden = true;
+    dropPhoto();
     $("form-error").hidden = true;
   }
 
@@ -739,22 +668,6 @@
     lot.unidades.forEach((u) => (counts[u.id] = Math.max(u.n || 0, synced[u.id] || 0) + (pending[u.id] || 0)));
     return counts;
   }
-
-  // Order of saving: tomado_at has seconds, so two counts in the same second keep their order by saved_ms.
-  const byTime = (a, b) => (a.tomado_at === b.tomado_at ? (a.saved_ms || 0) - (b.saved_ms || 0) : a.tomado_at < b.tomado_at ? -1 : 1);
-
-  function mean(vals) { return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null; }
-
-  // CV % of the repetitions, only from MIN_N_FIRME (rx_app/campo/calc.py: with 2 counts the CV is noise).
-  const MIN_N_FIRME = 3;
-  function cv(vals) {
-    if (vals.length < MIN_N_FIRME) return null;
-    const m = mean(vals);
-    const sd = Math.sqrt(vals.reduce((a, v) => a + (v - m) ** 2, 0) / (vals.length - 1));
-    return m ? 100 * sd / m : null;
-  }
-
-  function pct(value, target) { return target ? Math.round(100 * value / target) + " %" : "—"; }
 
   const AMB_ORDER = ["Alta", "Media", "Baja"];
 
@@ -794,10 +707,10 @@
       div.append(label(title, sub), cells);
       box.appendChild(div);
     };
-    const byUnit = (u) => recs.filter((r) => r.unidad_id === u.id);
+    const share = (units) => { const l = logro(units, recs); return l == null ? "sin recuentos" : `${Math.round(100 * l)} % del objetivo`; };
     const doseSub = (units, d) => {
-      const m = mean(units.flatMap(byUnit).map((r) => r.pl_ha));
-      return m == null ? "sin recuentos" : `${nf0.format(m)} · ${pct(m, d)}`;
+      const l = logro(units, recs);
+      return l == null ? "sin recuentos" : `${nf0.format(l * d)} · ${pct(l, 1)}`;
     };
     const checks = lot.unidades.filter((u) => u.tipo === "check").sort((a, b) => a.nombre.localeCompare(b.nombre));
     const doses = [...new Set(checks.map((u) => u.densidad))].sort((a, b) => a - b);
@@ -808,12 +721,8 @@
       grid.className = "av-table";
       grid.style.gridTemplateColumns = `92px repeat(${cols.length}, minmax(0, 1fr))`;
       grid.appendChild(document.createElement("div"));
-      cols.forEach((a) => {
-        // how the ambiente is doing overall: mean of each count's % of its own target
-        const ratios = checks.filter((u) => (amb.get(u.id) || null) === a).flatMap(byUnit).map((r) => r.pl_ha / r.densidad);
-        const m = mean(ratios);
-        grid.appendChild(label(a || "Sin ambiente", m == null ? "sin recuentos" : `${Math.round(100 * m)} % del objetivo`, "av-head"));
-      });
+      cols.forEach((a) => grid.appendChild(
+        label(a || "Sin ambiente", share(checks.filter((u) => (amb.get(u.id) || null) === a)), "av-head")));
       doses.forEach((d) => {
         const units = checks.filter((u) => u.densidad === d);
         grid.appendChild(label(kilo(d), doseSub(units, d)));
@@ -838,10 +747,7 @@
       }
     }
     const zones = lot.unidades.filter((u) => u.tipo === "zona").sort((a, b) => a.densidad - b.densidad);
-    if (zones.length) {
-      const m = mean(zones.flatMap(byUnit).map((r) => r.pl_ha));
-      row("Zonas", m == null ? "sin recuentos" : `media ${nf0.format(m)}`, zones, true);
-    }
+    if (zones.length) row("Zonas", share(zones), zones, true);   // never one stand over zones of different doses
   }
 
   // The unit card: name, target, each repetition already counted there, and their mean, % and CV.
@@ -852,7 +758,7 @@
     if (!lot || !u) {
       $("u-name").textContent = "Elegí dónde contar";
       $("f-unidad-info").textContent = "Pará en el hexágono o tocalo en el mapa";
-      $("btn-save").textContent = "Guardar recuento";
+      $("btn-save").textContent = state.editing ? "Guardar cambios" : "Guardar recuento";
       return;
     }
     $("u-name").textContent = u.nombre;
@@ -867,7 +773,7 @@
       reps.appendChild(chip);
     });
     const next = document.createElement("span");
-    next.className = "rep next";
+    next.className = "rep rep-next";
     next.textContent = `R${mine.length + 1} …`;
     reps.appendChild(next);
     const elsewhere = ((state.counts || {})[u.id] || 0) - mine.length;
@@ -878,7 +784,7 @@
       reps.appendChild(note);
     }
     if (mine.length) {
-      const vals = mine.map((r) => r.pl_ha), m = mean(vals), c = cv(vals);
+      const m = stand(mine), c = standCv(mine);
       const stats = document.createElement("span");
       stats.className = "u-stats";
       const faltan = MIN_N_FIRME - mine.length;   // the counter sees it standing in the check, where it is cheap to fix
@@ -934,14 +840,13 @@
     $("lote-bar").style.width = (100 * done / lot.unidades.length) + "%";
     const means = {};
     lot.unidades.forEach((u) => {
-      const m = mean(recs.filter((r) => r.unidad_id === u.id).map((r) => r.pl_ha));
+      const m = stand(recs.filter((r) => r.unidad_id === u.id));
       if (m != null) means[u.id] = m;
     });
     state.means = means;   // the "recuento" legend classes come from these
     $("hud-recs").textContent = nf0.format(Object.values(counts).reduce((a, b) => a + b, 0));
-    // logro of the lot: mean over the units counted here of their mean against their own target
-    const ratios = lot.unidades.filter((u) => means[u.id] != null).map((u) => means[u.id] / u.densidad);
-    $("hud-logro").textContent = ratios.length ? Math.round(100 * mean(ratios)) + " %" : "—";
+    const overall = logro(lot.unidades, recs);
+    $("hud-logro").textContent = overall == null ? "—" : Math.round(100 * overall) + " %";
     renderNext();
     state.map.paintCounts(lot, counts, means);
     state.map.drawRecs(lot, recs);
@@ -968,7 +873,8 @@
       else obs.remove();
       const st = li.querySelector(".st");
       const done = isDone(r);
-      st.textContent = done ? (BACKEND.manual ? "enviado" : "en " + W.where) : r.error ? "revisar" : "en la tablet";
+      st.textContent = done ? (BACKEND.manual ? "enviado" : "en " + W.where) : r.error ? "revisar"
+        : r.foto_pendiente ? "falta la foto" : "en la tablet";
       st.className = "st " + (done ? "ok" : r.error ? "err" : "");
       // A count already sent can be corrected or deleted where the other side takes the change: the file
       // version (next file) and the cloud (deleteCount). The PC-by-WiFi version only before it is sent.
@@ -983,18 +889,11 @@
     });
   }
 
-  // A count the PC already has leaves a note (borrados) that goes in the next file, so it is deleted there too.
+  // A count the other side already has leaves a note (CampoSync.remove), so it is deleted there too.
   async function removeRec(r) {
     if (!window.confirm(`¿Borrar el recuento de ${r.unidad_nombre} de las ${when(r.tomado_at)} (${r.contadas} plantas)?`)) return;
-    const sent = !!(r.exportado_at || r.enviado_antes || r.synced);
-    if (sent) {
-      const gone = await DB.pref("borrados", []);
-      gone.push({ uuid: r.uuid, lote_id: r.lote_id, borrado_at: localISO(new Date()), exportado_at: null, synced: false });
-      await DB.setPref("borrados", gone);
-    }
-    await DB.del("recuentos", r.uuid);
-    await DB.del("fotos", r.uuid);
-    if (state.editing && state.editing.uuid === r.uuid) endEdit();
+    const sent = await SYNC.remove(r.uuid);
+    if (state.editing && state.editing.uuid === r.uuid) await endEdit();
     toast(!sent ? "Recuento borrado." : BACKEND.manual ? "Recuento borrado. La PC lo borra en el próximo envío."
       : `Recuento borrado. Se borra en ${W.where} cuando haya señal.`);
     await refreshPending();
@@ -1012,16 +911,40 @@
     }
     try {
       state.watch = navigator.geolocation.watchPosition(
-        (p) => onPosition({ lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy }),
+        (p) => onPosition({ lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy, at: Date.now() }),
         (err) => {
-          if (err.code === 1) setGps("Sin permiso", "bad", "GPS sin permiso: habilitalo para Chrome");
-          else setGps("Buscando…", "bad", "Buscando señal GPS");
-          if (err.code === 1 && !state.manualUnit) showWhere(null);
+          if (err.code !== 1) { setGps("Buscando…", "bad", "Buscando señal GPS"); return; }
+          stopGps();   // without permission Chrome ends it for good: wakeGps starts it again when you come back
+          setGps("Sin permiso", "bad", "GPS sin permiso: habilitalo para Chrome y volvé a la app");
+          if (!state.manualUnit) showWhere(null);
         },
         { enableHighAccuracy: true, maximumAge: 3000, timeout: 30000 });
     } catch (err) {
       setGps("No disponible", "bad", "GPS no disponible en este navegador");
     }
+  }
+
+  function stopGps() {
+    if (state.watch !== null) navigator.geolocation.clearWatch(state.watch);
+    state.watch = null;
+  }
+
+  // Back in the app: a GPS without permission or that went quiet (Android stops it in the background) starts again.
+  function wakeGps() {
+    if (!$("view-login").hidden || freshPos()) return;
+    stopGps();
+    startGps();
+  }
+
+  // Where the tablet is now, or null. An older fix is not the place of what happens now: the GPS may have stopped.
+  function freshPos() { return state.pos && Date.now() - state.posAt < STALE_GPS_MS ? state.pos : null; }
+
+  // The GPS decides the unit again; without it, the one chosen stays.
+  function followGps() {
+    const pos = freshPos();
+    if (pos) onPosition(pos);
+    else showWhere(null);
+    compute();
   }
 
   // Short in the status bar (it has to read at a glance); the whole sentence on a long press / hover.
@@ -1038,7 +961,7 @@
       return;
     }
     state.pos = pos;
-    state.posAt = Date.now();
+    state.posAt = pos.at;   // when the GPS gave it, not now: this also runs again with the last one (followGps)
     setGps(`±${Math.round(pos.acc)} m`, pos.acc > GOOD_GPS_M ? "bad" : "", `GPS ±${Math.round(pos.acc)} m`);
     // the list re-sorts by distance on the first fix and every LIST_RESORT_M walked or driven, not on every fix
     if (!$("view-lotes").hidden && (!state.listPos || metresBetween(pos, state.listPos) > LIST_RESORT_M)) {
@@ -1080,13 +1003,13 @@
     if (state.editing) {
       el.dataset.state = "edge";
       text(`Corrigiendo el recuento de las ${when(state.editing.tomado_at)}: cambiá lo que haga falta y guardá.`);
-      el.appendChild(button("Cancelar", endEdit, true));
+      el.appendChild(button("Cancelar", () => endEdit().catch((err) => toast(err.message, "error")), true));
       return;
     }
     if (state.manualUnit) {
       el.dataset.state = cur ? "core" : "none";
       text(cur ? "Elegida a mano para este recuento: al guardar vuelve a mandar el GPS." : "Elegí la unidad.");
-      if (state.pos) el.appendChild(button("Usar GPS", () => { state.manualUnit = false; state.hold = null; onPosition(state.pos); }, true));
+      if (freshPos()) el.appendChild(button("Usar GPS", () => { state.manualUnit = false; state.hold = null; followGps(); }, true));
       return;
     }
     if (!hit) {
@@ -1105,7 +1028,7 @@
       el.dataset.state = "edge";
       text((hit.unidad ? `El GPS te ubica en ${hit.unidad.nombre}` : "Fuera de las unidades de la Rx") + acc + ` · sigue elegida ${cur.nombre}.`);
       const other = hit.unidad;
-      if (other) el.appendChild(button(`Pasar a ${other.nombre}`, () => { state.hold = null; $("f-unidad").value = other.id; onPosition(state.pos); }, true));
+      if (other) el.appendChild(button(`Pasar a ${other.nombre}`, () => { state.hold = null; $("f-unidad").value = other.id; followGps(); }, true));
       return;
     }
     const u = hit.unidad;
@@ -1117,6 +1040,11 @@
       note += " · cerca del borde: entrá unos metros más";
     } else if (u.tipo === "check") {
       note += " · núcleo seguro";
+    }
+    const near = pos && sameSpot((state.recs || []).filter((r) => r.unidad_id === u.id).sort(byTime), pos);
+    if (near) {
+      el.dataset.state = "edge";
+      note += ` · a ${Math.round(near.m)} m de la R${near.rep}: para otra repetición alejate unos ${WALK_M} m`;
     }
     if (pos && pos.acc > GOOD_GPS_M) { note += " · GPS impreciso"; el.dataset.state = "edge"; }
     text(note + acc);
@@ -1161,18 +1089,42 @@
     $("r-obj").textContent = typed && pl != null && u ? Math.round(100 * pl / u.densidad) + " %" : "—";
   }
 
-  async function onPhoto(ev) {
+  // Making a photo smaller takes a moment on a slow tablet. Saving waits for it (state.photoJob); a photo whose
+  // count was already saved or cancelled is dropped, so it never ends up in the next one.
+  function onPhoto(ev) {
     const file = ev.target.files && ev.target.files[0];
     if (!file) return;
-    try {
-      state.photo = await compress(file);
-      const prev = $("f-foto-prev");
-      prev.src = URL.createObjectURL(state.photo);
-      prev.hidden = false;
-    } catch (err) {
-      state.photo = null;
-      toast("No se pudo leer la foto: " + err.message, "error");
-    }
+    const job = compress(file).then((blob) => {
+      if (state.photoJob !== job) return;
+      state.photo = blob;
+      previewPhoto(blob);
+    }, (err) => {
+      if (state.photoJob !== job) return;
+      dropPhoto();
+      formError(`La foto no se pudo leer (${err.message}). Sacá otra, o tocá Guardar para seguir sin foto.`);
+    });
+    state.photoJob = job;
+  }
+
+  // The photo of the count being saved, once it is small: null when it has none, undefined when it could not be
+  // read (the form says so, and the count waits for what the person decides).
+  async function photoTaken() {
+    const job = state.photoJob;
+    await job;
+    return state.photo || (job ? undefined : null);
+  }
+
+  function dropPhoto() {
+    state.photo = state.photoJob = null;
+    $("f-foto").value = "";
+    previewPhoto(null);
+  }
+
+  function previewPhoto(blob) {
+    if (state.photoUrl) URL.revokeObjectURL(state.photoUrl);   // each one kept the whole photo in memory
+    state.photoUrl = blob ? URL.createObjectURL(blob) : null;
+    $("f-foto-prev").hidden = !blob;
+    if (blob) $("f-foto-prev").src = state.photoUrl;
   }
 
   function compress(file) {
@@ -1199,49 +1151,83 @@
     el.hidden = false;
   }
 
-  function inRange(v, [lo, hi]) { return Number.isFinite(v) && v >= lo && v <= hi; }
-
+  // One count per tap: a second one while the first is being saved (a double tap, Enter and the button) is ignored.
   async function save(ev) {
     ev.preventDefault();
-    if (state.editing) return saveEdit();
+    if (state.saving) return;
+    state.saving = true;
+    $("btn-save").disabled = true;
+    try {
+      await (state.editing ? saveEdit() : saveNew());
+    } finally {
+      state.saving = false;
+      $("btn-save").disabled = false;
+    }
+  }
+
+  // What the form says, with the limits the PC and the cloud apply: a count they refuse would wait here for ever.
+  // {fields} or {error}, the same for a new count and a corrected one.
+  function readForm(lot, u) {
+    const number = (id) => ($(id).value.trim() === "" ? null : Number($(id).value));
+    const whole = (v) => Number.isInteger(v) && v >= 0;
+    const fields = { estadio: $("f-estadio").value || null, surcos: number("f-surcos"), metros: number("f-metros"),
+      surco_m: number("f-surco"), contadas: number("f-contadas"), dobles: number("f-dobles"), fallas: number("f-fallas"),
+      obs: $("f-obs").value.trim() || null, ...(hibridosOf(lot).length ? { hibrido: state.hibrido } : {}) };
+    const { surcos, metros, surco_m, contadas, dobles, fallas } = fields;
+    if (!u) return { error: "Elegí la unidad donde contaste (tocala en el mapa o en la lista)." };
+    if (!whole(contadas)) return { error: "Cargá las plantas contadas (número entero)." };
+    if (!whole(surcos) || !inRange(surcos, LIMITS.surcos)) return { error: "Surcos: entre 1 y 10." };
+    if (!inRange(metros, LIMITS.metros)) return { error: "Metros: entre 0,5 y 100." };
+    if (!inRange(surco_m, LIMITS.surco)) return { error: "Distancia entre surcos: entre 0,15 y 1,2 m." };
+    if (dobles !== null && !whole(dobles)) return { error: "Dobles: un número entero, o vacío." };
+    if (fallas !== null && !whole(fallas)) return { error: "Fallas: un número entero, o vacío." };
+    const noHib = hibridoMissing(lot);
+    if (noHib) { $("paso-hib").scrollIntoView({ behavior: "smooth", block: "center" }); return { error: noHib }; }
+    fields.pl_ha = plantsPerHa(contadas, surcos, metros, surco_m);
+    return { fields };
+  }
+
+  // A digit too many or the wrong length gives a number nobody would believe: better asked here, standing in the
+  // plot, than found in the report.
+  function believes({ contadas, surcos, metros, pl_ha }, u) {
+    return !isOdd(pl_ha, u.densidad) || window.confirm(`${contadas} plantas en ${surcos} surco${surcos === 1 ? "" : "s"} de ` +
+      `${String(metros).replace(".", ",")} m son ${nf0.format(pl_ha)} pl/ha: ${pct(pl_ha, u.densidad)} del objetivo de ${u.nombre}. ¿Está bien?`);
+  }
+
+  // The count and its photo, together or not at all.
+  function store(t, rec, photo) {
+    return t.put("recuentos", rec).then(() => photo && t.put("fotos", { uuid: rec.uuid, blob: photo }));
+  }
+
+  async function saveNew() {
     const lot = state.lot, u = selectedUnit();
-    const contadas = $("f-contadas").value, surcos = Number($("f-surcos").value), metros = Number($("f-metros").value);
-    const surco = Number($("f-surco").value);
-    if (!u) return formError("Elegí la unidad donde contaste (tocala en el mapa o en la lista).");
     if (Date.now() < Date.parse(MIN_TOMADO)) {
       return formError("La fecha de la tablet está mal: corregila en Ajustes → Fecha y hora antes de cargar.");
     }
-    if (contadas === "" || !Number.isInteger(Number(contadas)) || Number(contadas) < 0) return formError("Cargá las plantas contadas (número entero).");
-    if (!Number.isInteger(surcos) || !inRange(surcos, LIMITS.surcos)) return formError("Surcos: entre 1 y 10.");
-    if (!inRange(metros, LIMITS.metros)) return formError("Metros: entre 0,5 y 100.");
-    if (!inRange(surco, LIMITS.surco)) return formError("Distancia entre surcos: entre 0,15 y 1,2 m.");
-    const noHib = hibridoMissing(lot);
-    if (noHib) { $("paso-hib").scrollIntoView({ behavior: "smooth", block: "center" }); return formError(noHib); }
-    // A fix older than this is not where the count was taken (the GPS may have stopped updating).
-    const pos = state.pos && Date.now() - state.posAt < STALE_GPS_MS ? state.pos : null;
+    const { fields, error } = readForm(lot, u);
+    if (error) return formError(error);
+    if (!believes(fields, u)) return;
+    const pos = freshPos();
     const hit = pos ? window.CampoMap.locate(lot, pos.lat, pos.lon) : { unidad: null, en_nucleo: null };
     const inUnit = !!hit.unidad && hit.unidad.id === u.id;
     const rec = {
-      uuid: uuid4(), lote_id: lot.id, unidad_id: u.id, momento: "implantacion", estadio: $("f-estadio").value || null,
-      surcos, metros, surco_m: surco, contadas: Number(contadas),
-      dobles: $("f-dobles").value === "" ? null : Number($("f-dobles").value),
-      fallas: $("f-fallas").value === "" ? null : Number($("f-fallas").value),
+      uuid: uuid4(), lote_id: lot.id, unidad_id: u.id, momento: "implantacion", ...fields,
       lat: pos ? pos.lat : null, lon: pos ? pos.lon : null, precision_m: pos ? Math.round(pos.acc * 10) / 10 : null,
-      unidad_auto: !state.manualUnit && inUnit, en_nucleo: inUnit ? hit.en_nucleo : null,
-      obs: $("f-obs").value.trim() || null, tomado_at: localISO(new Date()),
-      ...(hibridosOf(lot).length ? { hibrido: state.hibrido } : {}),
+      unidad_auto: !state.manualUnit && inUnit, en_nucleo: inUnit ? hit.en_nucleo : null, tomado_at: localISO(new Date()),
       // local only
-      pl_ha: plantsPerHa(Number(contadas), surcos, metros, surco), unidad_nombre: u.nombre, densidad: u.densidad,
-      has_foto: !!state.photo, synced: false, error: null, saved_ms: Date.now(),
+      unidad_nombre: u.nombre, densidad: u.densidad, synced: false, error: null, saved_ms: Date.now(),
     };
+    const photo = await photoTaken();
+    if (photo === undefined) return;
+    rec.has_foto = !!photo;
     try {
-      await DB.put("recuentos", rec);
-      if (state.photo) await DB.put("fotos", { uuid: rec.uuid, blob: state.photo });
-      await DB.setPref("surco-" + lot.id, surco);
-      await DB.setPref("estadio-" + lot.id, rec.estadio || "");
+      await DB.atomic(["recuentos", "fotos"], (t) => store(t, rec, photo));
     } catch (err) {
       return formError("No se pudo guardar en la tablet: " + err.message);
     }
+    const remember = [DB.setPref("estadio-" + lot.id, rec.estadio || "")];
+    if (!u.surco_m) remember.push(DB.setPref("surco-" + lot.id, rec.surco_m));   // a unit with its own spacing sets it itself
+    await Promise.all(remember).catch(() => { /* the count is saved: next time the spacing starts at the lot's */ });
     const n = (await DB.byLote(lot.id)).filter((r) => r.unidad_id === u.id).length;
     toast(`Guardado en la tablet: ${u.nombre}, repetición ${n} · ${nf0.format(rec.pl_ha)} pl/ha`);
     const before = (state.counts || {})[u.id] || 0;
@@ -1255,8 +1241,7 @@
     await refreshPending();
     await renderRecs();
     celebrate(lot, u, before);
-    if (state.pos) onPosition(state.pos);
-    else showWhere(null);
+    followGps();
     askBackgroundSync();
     autoSync();
   }
@@ -1266,19 +1251,13 @@
   const COMPASS = ["N", "NE", "E", "SE", "S", "SO", "O", "NO"];
   const NEAR_M = 15;   // closer than this you are there: no line, no arrow
 
-  function bearing(a, b) {
-    const k = Math.PI / 180, y = Math.sin((b.lon - a.lon) * k) * Math.cos(b.lat * k);
-    const x = Math.cos(a.lat * k) * Math.sin(b.lat * k) - Math.sin(a.lat * k) * Math.cos(b.lat * k) * Math.cos((b.lon - a.lon) * k);
-    return (Math.atan2(y, x) / k + 360) % 360;
-  }
-
   // The unit to walk to next: the closest one still short of its repetitions (with GPS), else the first one
   // in the avance order. Tapping the strip picks it, for counting without GPS.
   function nextUnit(lot) {
     const counts = state.counts || {};
     const short = lot.unidades.filter((u) => (counts[u.id] || 0) < REPS && state.points && state.points.get(u.id));
     if (!short.length) return null;
-    const pos = state.pos && Date.now() - state.posAt < STALE_GPS_MS ? state.pos : null;
+    const pos = freshPos();
     if (!pos) return { unit: short.sort((a, b) => (a.tipo === b.tipo ? 0 : a.tipo === "check" ? -1 : 1))[0], pos: null };
     const here = window.CampoMap.locate(lot, pos.lat, pos.lon).unidad;
     if (here && short.includes(here)) return { unit: here, pos, metres: 0 };
@@ -1345,61 +1324,61 @@
     $("f-estadio").value = r.estadio || "";
     state.hibrido = r.hibrido || null;
     renderHibridos();
-    state.photo = null;
+    dropPhoto();
     const foto = await DB.get("fotos", r.uuid);
-    $("f-foto-prev").hidden = !foto;
-    if (foto) $("f-foto-prev").src = URL.createObjectURL(foto.blob);
+    if (foto) previewPhoto(foto.blob);
     showWhere();
     compute();
     renderUnitCard();   // same unit as before: compute() does not redraw the card, and the button must say so
     $("form").scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
-  function endEdit() {
+  async function endEdit() {
     state.editing = null;
     state.manualUnit = false;
-    clearCount();
-    setFormDefaults(state.lot).catch(() => {});
-    renderUnitCard();
-    if (state.pos) onPosition(state.pos);
-    else showWhere(null);
+    await setFormDefaults(state.lot);
+    state.cardUnit = null;   // draw the card again whatever the unit, and with it the row spacing of one that has its own
+    followGps();
+  }
+
+  // A count the other side has goes up again, and keeps the mark that it is there: deleting it has to reach it (CampoSync.remove).
+  function pendingAgain(r) {
+    return { editado_at: localISO(new Date()), error: null, exportado_at: null, synced: false, foto_pendiente: false,
+      enviado_antes: r.enviado_antes || r.exportado_at || (r.synced ? "nube" : null) };
   }
 
   async function saveEdit() {
-    const r = state.editing, u = selectedUnit();
-    const contadas = $("f-contadas").value, surcos = Number($("f-surcos").value), metros = Number($("f-metros").value);
-    const surco = Number($("f-surco").value);
-    if (!u) return formError("Elegí la unidad de este recuento.");
-    if (contadas === "" || !Number.isInteger(Number(contadas)) || Number(contadas) < 0) return formError("Cargá las plantas contadas (número entero).");
-    if (!Number.isInteger(surcos) || !inRange(surcos, LIMITS.surcos)) return formError("Surcos: entre 1 y 10.");
-    if (!inRange(metros, LIMITS.metros)) return formError("Metros: entre 0,5 y 100.");
-    if (!inRange(surco, LIMITS.surco)) return formError("Distancia entre surcos: entre 0,15 y 1,2 m.");
-    const noHib = hibridoMissing(state.lot);
-    if (noHib) return formError(noHib);
-    const moved = u.id !== r.unidad_id;
-    Object.assign(r, {
-      unidad_id: u.id, unidad_nombre: u.nombre, densidad: u.densidad, estadio: $("f-estadio").value || null,
-      surcos, metros, surco_m: surco, contadas: Number(contadas),
-      dobles: $("f-dobles").value === "" ? null : Number($("f-dobles").value),
-      fallas: $("f-fallas").value === "" ? null : Number($("f-fallas").value),
-      obs: $("f-obs").value.trim() || null, pl_ha: plantsPerHa(Number(contadas), surcos, metros, surco),
-      ...(hibridosOf(state.lot).length ? { hibrido: state.hibrido } : {}),
-      // another unit: whether its GPS fell in that unit's safe core, recomputed from where it was taken
-      unidad_auto: moved ? false : r.unidad_auto,
-      en_nucleo: moved ? (r.lat != null && u.nucleo ? window.CampoMap.contains(u.nucleo, r.lat, r.lon) : null) : r.en_nucleo,
-      has_foto: r.has_foto || !!state.photo, editado_at: localISO(new Date()), error: null,
-      // pending again so the change is sent; remember it was sent once, for a later deletion (removeRec)
-      enviado_antes: r.enviado_antes || r.exportado_at || (r.synced ? "nube" : null), exportado_at: null, synced: false,
-    });
+    const u = selectedUnit(), { uuid, pl_ha: before } = state.editing;
+    const { fields, error } = readForm(state.lot, u);
+    if (error) return formError(error);
+    if (fields.pl_ha !== before && !believes(fields, u)) return;
+    const photo = await photoTaken();
+    if (photo === undefined) return;
+    let r;
     try {
-      await DB.put("recuentos", r);
-      if (state.photo) await DB.put("fotos", { uuid: r.uuid, blob: state.photo });
+      r = await DB.atomic(["recuentos", "fotos"], async (t) => {
+        const now = await t.get("recuentos", uuid);   // as it is now: it may have gone up while it was open here
+        if (!now) return null;
+        const moved = u.id !== now.unidad_id;
+        Object.assign(now, fields, pendingAgain(now), { unidad_id: u.id, unidad_nombre: u.nombre, densidad: u.densidad,
+          // another unit: whether its GPS fell in that unit's safe core, recomputed from where it was taken
+          unidad_auto: moved ? false : now.unidad_auto,
+          en_nucleo: moved ? (now.lat != null && u.nucleo ? window.CampoMap.contains(u.nucleo, now.lat, now.lon) : null) : now.en_nucleo,
+          has_foto: now.has_foto || !!photo });
+        await store(t, now, photo);
+        return now;
+      });
     } catch (err) {
       return formError("No se pudo guardar en la tablet: " + err.message);
     }
+    if (!r) {
+      toast("Ese recuento se borró desde la PC mientras lo corregías: el cambio no se guardó.", "error");
+      await endEdit();
+      return renderRecs();
+    }
     toast(`Recuento corregido: ${u.nombre} · ${nf0.format(r.pl_ha)} pl/ha.` +
       (BACKEND.manual ? " Va a la PC en el próximo envío." : ` Se envía a ${W.where} cuando haya señal.`));
-    endEdit();
+    await endEdit();
     await refreshPending();
     await renderRecs();
     askBackgroundSync();
@@ -1428,7 +1407,7 @@
     const todo = recs.filter((r) => r.surco_m !== surco);
     const blocked = todo.filter((r) => !editable(r));
     const change = todo.filter(editable);
-    if (state.editing) endEdit();
+    if (state.editing) await endEdit();
     await DB.setPref("surco-" + lot.id, surco);
     $("f-surco").value = surco;
     onSpacing();
@@ -1439,13 +1418,9 @@
     const from = [...new Set(change.map((r) => fmt(r.surco_m)))].join(" / ");
     if (!window.confirm(`¿Pasar ${change.length} recuento${change.length === 1 ? "" : "s"} de ${from} m a ${fmt(surco)} m entre surcos? ` +
       "Las pl/ha se recalculan; las plantas contadas y los metros no cambian.")) return;
-    const now = localISO(new Date());
-    for (const r of change) {
-      Object.assign(r, {
-        surco_m: surco, pl_ha: plantsPerHa(r.contadas, r.surcos, r.metros, surco), editado_at: now, error: null,
-        enviado_antes: r.enviado_antes || r.exportado_at || (r.synced ? "nube" : null), exportado_at: null, synced: false,
-      });
-      await DB.put("recuentos", r);
+    for (const { uuid } of change) {
+      await DB.update("recuentos", uuid, (r) => r && Object.assign(r, pendingAgain(r),
+        { surco_m: surco, pl_ha: plantsPerHa(r.contadas, r.surcos, r.metros, surco) }));
     }
     const n = (k, one, many) => `${k} ${k === 1 ? one : many}`;
     toast(`${n(change.length, "recuento pasado", "recuentos pasados")} a ${fmt(surco)} m.` +
@@ -1504,6 +1479,9 @@
     if (r.stop === "unpaired") {
       if (BACKEND.kind === "pc") toast("La tablet no está vinculada: abrí la recorrida con conexión a la PC y cargá el código.", "error");
       else askAuth(r.message);
+    } else if (r.refused) {
+      toast(`La nube no borró ${r.refused} recuento${r.refused === 1 ? "" : "s"}: lo cargó otro usuario o ya no está. ` +
+        "Si sigue en los resultados, avisale a quien coordina la recorrida, que lo borra desde la PC.", "error");
     } else if (r.bad) toast(`${r.sent} enviados, ${r.bad} con problemas: revisalos en la lista del lote.`, "error");
     else if (r.applied) toast(`${r.applied} corrección${r.applied === 1 ? "" : "es"} hecha${r.applied === 1 ? "" : "s"} en la PC, aplicada${r.applied === 1 ? "" : "s"} en la tablet.`);
     else if (r.sent) toast(`${r.sent} recuento${r.sent === 1 ? "" : "s"} enviado${r.sent === 1 ? "" : "s"} a ${W.where}.`);
@@ -1603,45 +1581,6 @@
       "Después la app funciona sin señal.";
   }
 
-  function blobToBase64(blob) {
-    return new Promise((resolve, reject) => {
-      const fr = new FileReader();
-      fr.onload = () => resolve(String(fr.result).split(",")[1] || "");
-      fr.onerror = () => reject(fr.error);
-      fr.readAsDataURL(blob);
-    });
-  }
-
-  // Counts not shared yet (or all of them again when there is nothing new) as one file, photos included,
-  // through Android's share sheet (WhatsApp, Gmail, Drive...) or as a download. The PC imports it with
-  // importar_recuentos.bat; importing the same count twice does nothing.
-  // The file the PC imports (importar_recuentos.bat): the counts with their photos. .txt because Android's
-  // share sheet does not take .json files; the content is JSON all the same.
-  // `gone`: counts the PC has that were deleted here, sent as {uuid, borrado: true} so the PC deletes them too.
-  async function countsFile(recs, suffix, gone) {
-    const out = [];
-    for (const r of recs) {
-      const row = {};
-      SYNC.SEND_FIELDS.forEach((k) => (row[k] = r[k] === undefined ? null : r[k]));
-      const foto = await DB.get("fotos", r.uuid);
-      if (foto) row.foto_b64 = await blobToBase64(foto.blob);
-      out.push(row);
-    }
-    (gone || []).forEach((g) => out.push({ uuid: g.uuid, lote_id: g.lote_id, borrado: true, borrado_at: g.borrado_at }));
-    const stamp = localISO(new Date()).slice(0, 16).replace("T", "_").replace(":", "");
-    return new File([JSON.stringify({ tipo: "recorrida_semilla_plantada", version: 1, exportado: localISO(new Date()),
-      recuentos: out })], `recuentos_recorrida_${stamp}${suffix}.txt`, { type: "text/plain" });
-  }
-
-  function download(file) {
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(file);
-    a.download = file.name;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-  }
-
   async function exportToPc() {
     const all = await DB.all("recuentos");
     const allGone = await DB.pref("borrados", []);
@@ -1662,12 +1601,10 @@
     }
     if (!shared) download(file);
     const now = localISO(new Date());
-    for (const r of recs) {
-      r.exportado_at = r.exportado_at || now;
-      await DB.put("recuentos", r);
-    }
-    gone.forEach((g) => (g.exportado_at = g.exportado_at || now));
-    if (gone.length) await DB.setPref("borrados", allGone);
+    const mark = (x) => Object.assign(x, { exportado_at: x.exportado_at || now });
+    for (const { uuid } of recs) await DB.update("recuentos", uuid, (r) => r && mark(r));
+    const shipped = new Set(gone.map((g) => g.uuid));
+    await DB.update("prefs", "borrados", (p) => p && { key: p.key, value: p.value.map((g) => (shipped.has(g.uuid) ? mark(g) : g)) });
     await refreshPending();
     if (state.lot && lotView()) await renderRecs();
     toast(shared ? `${recs.length + gone.length} cambio(s) listos: guardalos con OneDrive en Recuentos tablet › «1 - Archivos de la tablet» (o mandalos por mail). La PC los importa sola cada 15 minutos.`
@@ -1761,10 +1698,14 @@
     $("f-foto").addEventListener("change", onPhoto);
     window.addEventListener("online", () => { setNet(); connect().catch(() => {}); });
     window.addEventListener("offline", () => { state.reach = null; setNet(); });
-    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") connect().catch(() => {}); });
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState !== "visible") return;
+      wakeGps();
+      connect().catch(() => {});
+    });
     window.addEventListener("hashchange", route);
     setInterval(() => {
-      SYNC.pending(false).then((left) => { if (left.length && navigator.onLine) autoSync(); }).catch(() => {});
+      SYNC.waiting(BACKEND, false).then((n) => { if (n && navigator.onLine) autoSync(); }).catch(() => {});
     }, AUTO_SYNC_MS);
     setNet();
     DB.persist().catch(() => {});

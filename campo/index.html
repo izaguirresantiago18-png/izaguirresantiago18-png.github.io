@@ -14,7 +14,7 @@
 // (30/11: the theme button showed, the map colours did nothing): ask the worker which version it is and, if
 // it is another one, get the new worker and reload once. Without a worker the code came from the network.
 (function () {
-  var WANT = "ed2714ff3ace", KEY = "campo-recarga-" + WANT, sw = navigator.serviceWorker;
+  var WANT = "5ed58973c1d0", KEY = "campo-recarga-" + WANT, sw = navigator.serviceWorker;
   if (!sw || !sw.controller || !window.MessageChannel) return;
   function ask(worker) {
     return new Promise(function (resolve) {
@@ -77,8 +77,6 @@
 <p class="msg msg-warning campo-toast" id="toast" role="alert" hidden></p>
 <p class="msg msg-error campo-reloj" id="reloj" role="alert" hidden></p>
 
-
-
 <main class="page campo-page">
   <section id="view-login" class="narrow" hidden>
     <h1>Semilla Plantada · recorrida a campo</h1>
@@ -116,7 +114,7 @@
       <div class="map-regiones" id="lotes-regiones" role="group" aria-label="Resaltar una región"></div>
       <div class="brief brief-map" id="lotes-mapa-card" hidden></div>
     </div>
-    <p class="hint app-version">Versión ed2714</p>
+    <p class="hint app-version">Versión 5ed589</p>
   </section>
 
   <section id="view-lote" hidden>
@@ -266,7 +264,7 @@
 <script>window.CAMPO = {
   backend: {"anonKey": "sb_publishable_I8HZTXeDp6CsHunMeThAig_gbRfJdHW", "campana": "26-27", "kind": "nube", "url": "https://uvqmghntoklecpacjygx.supabase.co"},
   api: "/campo/api/lotes", post: "/campo/api/recuentos",
-  sw: "/campo/sw.js", scope: "/campo/", version: "ed2714ff3ace",
+  sw: "/campo/sw.js", scope: "/campo/", version: "5ed58973c1d0",
   syncTag: "recuentos"
 };</script>
 <script src="/rx/static/vendor/leaflet.js"></script>
@@ -274,6 +272,8 @@
 <script src="/rx/static/campo/campo_backend.js"></script>
 <script src="/rx/static/campo/campo_sync.js"></script>
 <script src="/rx/static/campo/campo_map.js"></script>
+<script src="/rx/static/campo/campo_calc.js"></script>
+<script src="/rx/static/campo/campo_export.js"></script>
 <script src="/rx/static/campo/campo_app.js"></script>
 </body>
 </html>
