@@ -118,6 +118,48 @@
     return near[0] || null;
   }
 
+  // Metres from a position to the nearest edge of a unit (its polygons, GeoJSON rings), on a plane tangent there:
+  // exact to centimetres at the size of a lot.
+  function metresToEdge(polygons, pos) {
+    const kx = 111195 * Math.cos(pos.lat * Math.PI / 180), ky = 111195;
+    const flat = ([lon, lat]) => [(lon - pos.lon) * kx, (lat - pos.lat) * ky];
+    let best = Infinity;
+    polygons.forEach((rings) => rings.forEach((ring) => {
+      const pts = ring.map(flat);
+      for (let i = 1; i < pts.length; i++) {
+        const [ax, ay] = pts[i - 1], dx = pts[i][0] - ax, dy = pts[i][1] - ay, len2 = dx * dx + dy * dy;
+        const t = len2 ? Math.min(1, Math.max(0, -(ax * dx + ay * dy) / len2)) : 0;
+        best = Math.min(best, Math.hypot(ax + t * dx, ay + t * dy));
+      }
+    }));
+    return best;
+  }
+
+  // Whether the GPS says you are not in the chosen unit, with enough certainty to ask about it. `here` is the type of
+  // the unit it sees (null: none) and `metres` how far the chosen one is. Another check is another
+  // dose: past the GPS's own error it asks (within it, strips of 4 m would ask on every save). The ambiente around a
+  // check, or outside the lot, may be the GPS wandering over the edge.
+  const GOOD_GPS_M = 15;
+  function elsewhere(here, metres, acc) {
+    return metres > (here === "check" ? acc : Math.max(GOOD_GPS_M, acc));
+  }
+
+  // The row spacing as people say it: 52,5 (cm) or 0,525 (m). null when it is neither.
+  function parseSpacing(text) {
+    const v = Number(String(text || "").trim().replace(",", ".")), m = v > LIMITS.surco[1] ? v / 100 : v;
+    return inRange(m, LIMITS.surco) ? Math.round(m * 1000) / 1000 : null;
+  }
+
+  // The spacing a lot starts with, and whether somebody confirmed it (`sure`). The registry's holds unless it was
+  // measured in the lot since: {m, lote} remembers which registry value that corrected. A bare number was left by an
+  // older app after every count, the default nobody chose included: a starting point, never a confirmation.
+  function lotSpacing(lot, remembered) {
+    const known = lot.surco_confirmado ? lot.surco_m : null;
+    if (remembered && typeof remembered === "object" && remembered.lote === known) return { m: remembered.m, sure: true };
+    if (known != null) return { m: known, sure: true };
+    return { m: typeof remembered === "number" ? remembered : lot.surco_m, sure: false };
+  }
+
   function pct(value, target) { return target ? Math.round(100 * value / target) + " %" : "—"; }
 
   function inRange(v, [lo, hi]) { return Number.isFinite(v) && v >= lo && v <= hi; }
@@ -131,9 +173,11 @@
     return String(region).toLowerCase().replace(/(^|[\s-])(\p{L})/gu, (m, sep, c) => sep + c.toUpperCase());   // CÓRDOBA NORTE -> Córdoba Norte
   }
 
-  // Product names as the brand writes them: soy with STINE (the base says «ST 46EA23»), maize with ST and
-  // vip3 in lower case. Anything else (a competitor, a mix) is shown as it came.
-  function productName(material, cultivo) {
+  // Product names as the brand writes them. The PC sends the official one (producto: «ST 9741 CL vip3», from the
+  // brand portfolio); a lot package saved before it did falls back to the old rule: soy with STINE, maize with ST
+  // and vip3 in lower case. Anything else (a competitor, a mix) is shown as it came.
+  function productName(material, cultivo, producto) {
+    if (producto) return String(producto);
     const m = String(material || "").trim();
     if (cultivo !== "maiz" && /^\d{2}[A-Z]{2}\d{2}\b/.test(m)) return "STINE " + m;   // a bare soy code: 48EC53
     if (!/^ST\s/i.test(m) || /^STINE\s/i.test(m)) return m;
@@ -144,7 +188,7 @@
   const api = {
     M2_PER_HA, LIMITS, GPS_BOX, MIN_TOMADO, PRESETS, MIN_N_FIRME, SAME_SPOT_M, uuid4, localISO, when, plantsPerHa, kilo,
     metresBetween, bearing, fold, cropOf, presetsOf, presetOf, defaultPreset, milesimaM, presetMetros,
-    chipLabel, byTime, mean, stand, standCv, logro, sameSpot, pct, inRange, isOdd, regionLabel, productName,
+    chipLabel, byTime, mean, stand, standCv, logro, sameSpot, GOOD_GPS_M, metresToEdge, elsewhere, parseSpacing, lotSpacing, pct, inRange, isOdd, regionLabel, productName,
   };
   if (typeof module === "object" && module.exports) module.exports = api;   // node, for the tests
   else root.CampoCalc = api;

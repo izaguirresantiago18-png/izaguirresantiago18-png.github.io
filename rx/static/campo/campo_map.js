@@ -1,9 +1,8 @@
 // rx_app/web/static/campo/campo_map.js
 // Map of one sown lot: the prescription (zones by dose, checks with their density and safe core) and where
 // the GPS says the user is. Two colourings, chosen under the map:
-//   - "dosis": one sequential scale (yellow → green → blue) over every density of the lot, checks and zones
-//     alike, so a check reads against the zone around it. Not red → green: a low dose is a decision, not a
-//     failure, and red/green is the pair colour-blind users confuse.
+//   - "dosis": one diverging scale (red = the poor ambiente's end → green = the good one) over every density of the
+//     lot, checks and zones alike, so a check reads against the zone around it.
 //   - "material": lots that mix hybrids (TESTA Campo Largo, from the seeding log) colour each unit by its
 //     hybrid, loud on purpose so a strip is told from its neighbour on the satellite image.
 //   - "logro": the counted units against their target (red < 85 %, yellow 85-95 %, green >= 95 %), grey when
@@ -18,25 +17,20 @@
   const ESRI = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
   const LABEL_MIN_PX = 24;   // a check label needs about this much room on screen to be readable
   const EARTH_M = 40075016.686;
-  // Viridis without its darkest end, which disappears on the dimmed satellite image.
+  const COL = JSON.parse(document.getElementById("sp-colores").textContent);   // rx_app/colores.py, via rx/_colores.html
   // Red (poor ambiente) -> green (good ambiente), chosen in the field on 2/12: it reads on the satellite image
   // where the old yellow-to-blue scale blended into the green crop.
-  const DOSE_COLORS = ["#d73027", "#fc8d59", "#fee08b", "#91cf60", "#1a9850"];
-  const LOGRO = { none: "#8c8c8c", low: "#d73027", mid: "#fee08b", ok: "#1a9850", nodata: "#cfcfcf" };
+  const DOSE_COLORS = COL.divergente;
+  const LOGRO = { none: COL.c["sin-contar"], low: COL.logro.bajo, mid: COL.logro.medio, ok: COL.logro.ok, nodata: COL.c["sin-dato"] };
   const LOGRO_LOW = 0.85, LOGRO_OK = 0.95;   // same cut points as the legend text
-  const COUNT_COLORS = ["#F6E7C8", "#E9C98A", "#DFB062", "#B38C69", "#6E5236"];   // arena → dorado → tierra (brand)
+  const COUNT_COLORS = COL.stand;   // dorado → tierra (brand), light = fewer plants
   const COUNT_STEP = 10000;   // class edges on round thousands of pl/ha
   const MODES = ["logro", "material", "recuento"];
   const REPS_TARGET = 4;   // repetitions per unit in Semilla Plantada (also in campo_app.js)
   // Saturated so they pop on the satellite image; none is the blue of SELECTED. The competitor in violet.
-  const MATERIAL_COLORS = {
-    "ST 9939": "#ff2d95", "ST 9937": "#ffd400", "ST 9741": "#a6ff00", "ST 9833": "#ff7a00",
-    "DK 73-73": "#9d4dff", "MEZCLA": "#ffffff", "ST 9939 VIP3": "#ff2d95", "DK 7272": "#00e5ff",
-    "Con grafito": "#00e5d4", "Sin grafito": "#008c84", "Test": "#bdbdbd", "Fecha 1": "#ff9ecb",
-    "Chorrillo 38 cm": "#ffd400", "Neumática 52 cm": "#ff2d95",   // TESTA soy: two planters side by side
-  };
-  const MATERIAL_SPARE = ["#00ffa3", "#ff4d4d", "#ffe08a", "#7ad7ff", "#e0b3ff"];
-  const SELECTED = "#1a8cff";                 // the "you" colour (--yo in campo.css): where you are counting
+  const MATERIAL_COLORS = COL.materiales, MATERIAL_SPARE = COL.materiales_extra;
+  const SELECTED = COL.c.yo;                  // the "you" colour (--yo in campo.css): where you are counting
+  const WHITE = COL.c.blanco;
   const nf0 = new Intl.NumberFormat("es-AR", { maximumFractionDigits: 0 });
   const nf2 = new Intl.NumberFormat("es-AR", { maximumFractionDigits: 2 });
 
@@ -166,6 +160,11 @@
     return { unidad: zone || null, en_nucleo: null };
   }
 
+  // Metres from a position to a unit: 0 inside it.
+  function metresTo(u, pos) {
+    return contains(u.geom, pos.lat, pos.lon) ? 0 : window.CampoCalc.metresToEdge(polygonsOf(u.geom), pos);
+  }
+
   function kilo(v) { return Math.round(v / 1000) + "k"; }
 
   // A point along the scale (0 = first colour, 1 = last), blended between its two neighbours.
@@ -197,7 +196,7 @@
     const colour = new Map();
     let spare = 0;
     materials(lot).forEach((m) => colour.set(m, MATERIAL_COLORS[m] || MATERIAL_SPARE[spare++ % MATERIAL_SPARE.length]));
-    return { materials: materials(lot), of: (m) => colour.get(m) || "#cfcfcf" };
+    return { materials: materials(lot), of: (m) => colour.get(m) || COL.c["sin-dato"] };
   }
   // IHF JO: the hybrid each count was taken in (lot.hibridos), as a dot where it was taken. Stine first.
   function hibridoColour(lot, h) {
@@ -328,7 +327,7 @@
         add(u, layer);
         if (u.nucleo) {
           L.geoJSON(u.nucleo, { pane: "checks", interactive: false, style: {
-            color: "#ffffff", weight: 1, dashArray: "3 4", fill: false, opacity: 0.8 } }).addTo(lotLayer);
+            color: WHITE, weight: 1, dashArray: "3 4", fill: false, opacity: 0.8 } }).addTo(lotLayer);
         }
         const b = layer.getBounds(), c = b.getCenter();
         widths.push(map.distance(L.latLng(c.lat, b.getWest()), L.latLng(c.lat, b.getEast())));
@@ -360,7 +359,7 @@
         fillOpacity = check ? 0.75 : 0.35;
       }
       // counted units get a solid white edge in both colourings
-      const style = { fillColor: fill, fillOpacity, color: n ? "#ffffff" : (check ? "#ffffff" : fill), weight: n ? 3 : 1.5,
+      const style = { fillColor: fill, fillOpacity, color: n ? WHITE : (check ? WHITE : fill), weight: n ? 3 : 1.5,
         dashArray: check && !n ? "4 3" : null, opacity: 1 };
       if (view.selected === u.id) Object.assign(style, { color: SELECTED, weight: 5, dashArray: null });
       return style;
@@ -428,7 +427,7 @@
       if (!((lot && lot.hibridos) || []).length) return;
       recLayer = L.layerGroup().addTo(map);
       (recs || []).filter((r) => r.lat != null && r.hibrido).forEach((r) => {
-        L.circleMarker([r.lat, r.lon], { pane: "recs", radius: 6, color: "#ffffff", weight: 2, fillOpacity: 1,
+        L.circleMarker([r.lat, r.lon], { pane: "recs", radius: 6, color: WHITE, weight: 2, fillOpacity: 1,
           fillColor: hibridoColour(lot, r.hibrido) })
           .bindTooltip(`${r.hibrido} · ${r.unidad_nombre} · ${nf0.format(r.pl_ha)} pl/ha`).addTo(recLayer);
       });
@@ -459,6 +458,6 @@
   // Where to walk to for a unit: a point well inside it (the same rule as for the lot).
   function unitPoint(u) { return place({ contorno: u.geom, unidades: [] }); }
 
-  window.CampoMap = { create, locate, contains, legend, place, unitPoint, ambientes, hasMaterials, hibridoColour, MODES, REPS_TARGET,
+  window.CampoMap = { create, locate, metresTo, contains, legend, place, unitPoint, ambientes, hasMaterials, hibridoColour, MODES, REPS_TARGET,
     NODATA: LOGRO.nodata };
 })();

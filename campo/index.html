@@ -14,7 +14,7 @@
 // (30/11: the theme button showed, the map colours did nothing): ask the worker which version it is and, if
 // it is another one, get the new worker and reload once. Without a worker the code came from the network.
 (function () {
-  var WANT = "5ed58973c1d0", KEY = "campo-recarga-" + WANT, sw = navigator.serviceWorker;
+  var WANT = "9297f911f980", KEY = "campo-recarga-" + WANT, sw = navigator.serviceWorker;
   if (!sw || !sw.controller || !window.MessageChannel) return;
   function ask(worker) {
     return new Promise(function (resolve) {
@@ -56,7 +56,8 @@
 <link rel="icon" href="/rx/static/campo/icono_192.png" type="image/png">
 <link rel="apple-touch-icon" href="/rx/static/campo/icono_192.png">
 <link rel="stylesheet" href="/rx/static/vendor/leaflet.css">
-<style>:root { --fondo-grafico: #F1F1F1; --verde-stine: #009D57; --verde-profundo: #045A1D; --azul-maiz: #005FAE; --azul-profundo: #073763; --rotulo-ficha-soja: #00943A; --prefijo-soja: #028E56; --prefijo-maiz: #085EA9; --acento-maiz: #0B5394; --logo-verde: #15964B; --logo-azul: #1555A2; --negro-stine: #231F20; --blanco: #FFFFFF; --arena: #D8B89B; --tierra: #B38C69; --oliva-claro: #908B67; --oliva: #585F46; --oliva-profundo: #404828; --bestia: #5B4622; --corto: #BC4700; --testigo: #908B67; --fondo: #000000; --fondo-elevado: #1A1A1A; --tinta: #FFFFFF; --tinta-suave: #C8C8C8; --linea: #3A3A3A; --acento: #009D57; --regla-titulo: #009D57; --led: #009D57; --coral: #FF6969; --led-soja: #009D57; --led-maiz: #005FAE; }</style>
+<style>:root { --fondo-grafico: #F1F1F1; --verde-stine: #009D57; --verde-profundo: #045A1D; --azul-maiz: #005FAE; --azul-profundo: #073763; --rotulo-ficha-soja: #00943A; --prefijo-soja: #028E56; --prefijo-maiz: #085EA9; --acento-maiz: #0B5394; --logo-verde: #15964B; --logo-azul: #1555A2; --negro-stine: #231F20; --blanco: #FFFFFF; --arena: #D8B89B; --tierra: #B38C69; --oliva-claro: #908B67; --oliva: #585F46; --oliva-profundo: #404828; --bestia: #5B4622; --corto: #BC4700; --testigo: #908B67; --fondo: #000000; --fondo-elevado: #1A1A1A; --tinta: #FFFFFF; --tinta-suave: #C8C8C8; --linea: #3A3A3A; --acento: #009D57; --regla-titulo: #009D57; --oscuro-fondo: #000000; --oscuro-fondo-elevado: #1A1A1A; --oscuro-tinta: #FFFFFF; --oscuro-tinta-suave: #C8C8C8; --oscuro-linea: #3A3A3A; --oscuro-acento: #009D57; --oscuro-regla-titulo: #009D57; --claro-fondo: #FFFFFF; --claro-fondo-elevado: #F1F1F1; --claro-tinta: #231F20; --claro-tinta-suave: #666666; --claro-linea: #E7E6E6; --claro-acento: #00943A; --claro-regla-titulo: #009D58; --led: #009D57; --led-soja: #009D57; --led-maiz: #005FAE; --verde-stine-claro: #66C49A; --verde-stine-brillo: #B2E2CD; --azul-maiz-claro: #669FCE; --azul-maiz-brillo: #B2CFE7; --led-claro: #66C49A; --led-brillo: #B2E2CD; --sobre-led: #231F20; --sobre-led-soja: #231F20; --sobre-led-maiz: #FFFFFF; --negro: #000000; --error: #FF6969; --coral: #FF6969; --jordan: #CE1141; --aviso: #FEE08B; --yo: #1A8CFF; --sin-contar: #8C8C8C; --sin-dato: #CFCFCF; --divergente-1: #D73027; --divergente-2: #FC8D59; --divergente-3: #FEE08B; --divergente-4: #91CF60; --divergente-5: #1A9850; --stand-1: #F5E7D0; --stand-2: #EACC99; --stand-3: #DFB062; --stand-4: #B38C69; --stand-5: #6B543F; --logro-bajo: #D73027; --logro-medio: #FEE08B; --logro-ok: #1A9850; --logro-texto-bajo: #F0736A; --logro-texto-medio: #FEE08B; --logro-texto-ok: #3FC07A; --cat-rosa: #FF2D95; --cat-amarillo: #FFD400; --cat-lima: #A6FF00; --cat-naranja: #FF7A00; --cat-violeta: #9D4DFF; --cat-cian: #00E5FF; --cat-turquesa: #00E5D4; --cat-petroleo: #008C84; --cat-gris: #BDBDBD; --cat-rosa-claro: #FF9ECB; --cat-menta: #00FFA3; --cat-rojo: #FF4D4D; --cat-crema: #FFE08A; --cat-celeste: #7AD7FF; --cat-lila: #E0B3FF; }</style>
+<script type="application/json" id="sp-colores">{"c": {"acento": "#009D57", "acento-maiz": "#0B5394", "arena": "#D8B89B", "aviso": "#FEE08B", "azul-maiz": "#005FAE", "azul-maiz-brillo": "#B2CFE7", "azul-maiz-claro": "#669FCE", "azul-profundo": "#073763", "bestia": "#5B4622", "blanco": "#FFFFFF", "cat-amarillo": "#FFD400", "cat-celeste": "#7AD7FF", "cat-cian": "#00E5FF", "cat-crema": "#FFE08A", "cat-gris": "#BDBDBD", "cat-lila": "#E0B3FF", "cat-lima": "#A6FF00", "cat-menta": "#00FFA3", "cat-naranja": "#FF7A00", "cat-petroleo": "#008C84", "cat-rojo": "#FF4D4D", "cat-rosa": "#FF2D95", "cat-rosa-claro": "#FF9ECB", "cat-turquesa": "#00E5D4", "cat-violeta": "#9D4DFF", "claro-acento": "#00943A", "claro-fondo": "#FFFFFF", "claro-fondo-elevado": "#F1F1F1", "claro-linea": "#E7E6E6", "claro-regla-titulo": "#009D58", "claro-tinta": "#231F20", "claro-tinta-suave": "#666666", "coral": "#FF6969", "corto": "#BC4700", "divergente-1": "#D73027", "divergente-2": "#FC8D59", "divergente-3": "#FEE08B", "divergente-4": "#91CF60", "divergente-5": "#1A9850", "error": "#FF6969", "fondo": "#000000", "fondo-elevado": "#1A1A1A", "fondo-grafico": "#F1F1F1", "jordan": "#CE1141", "led": "#009D57", "led-brillo": "#B2E2CD", "led-claro": "#66C49A", "led-maiz": "#005FAE", "led-soja": "#009D57", "linea": "#3A3A3A", "logo-azul": "#1555A2", "logo-verde": "#15964B", "logro-bajo": "#D73027", "logro-medio": "#FEE08B", "logro-ok": "#1A9850", "logro-texto-bajo": "#F0736A", "logro-texto-medio": "#FEE08B", "logro-texto-ok": "#3FC07A", "negro": "#000000", "negro-stine": "#231F20", "oliva": "#585F46", "oliva-claro": "#908B67", "oliva-profundo": "#404828", "oscuro-acento": "#009D57", "oscuro-fondo": "#000000", "oscuro-fondo-elevado": "#1A1A1A", "oscuro-linea": "#3A3A3A", "oscuro-regla-titulo": "#009D57", "oscuro-tinta": "#FFFFFF", "oscuro-tinta-suave": "#C8C8C8", "prefijo-maiz": "#085EA9", "prefijo-soja": "#028E56", "regla-titulo": "#009D57", "rotulo-ficha-soja": "#00943A", "sin-contar": "#8C8C8C", "sin-dato": "#CFCFCF", "sobre-led": "#231F20", "sobre-led-maiz": "#FFFFFF", "sobre-led-soja": "#231F20", "stand-1": "#F5E7D0", "stand-2": "#EACC99", "stand-3": "#DFB062", "stand-4": "#B38C69", "stand-5": "#6B543F", "testigo": "#908B67", "tierra": "#B38C69", "tinta": "#FFFFFF", "tinta-suave": "#C8C8C8", "verde-profundo": "#045A1D", "verde-stine": "#009D57", "verde-stine-brillo": "#B2E2CD", "verde-stine-claro": "#66C49A", "yo": "#1A8CFF"}, "densidad": {"maiz": ["#E6EFF7", "#A6C7E3", "#5997CA", "#005FAE", "#044B88", "#073763"], "soja": ["#E6F5EE", "#A6DDC4", "#59BF92", "#009D57", "#027C3A", "#045A1D"]}, "divergente": ["#D73027", "#FC8D59", "#FEE08B", "#91CF60", "#1A9850"], "logro": {"bajo": "#D73027", "medio": "#FEE08B", "ok": "#1A9850"}, "materiales": {"Chorrillo 38 cm": "#FFD400", "Con grafito": "#00E5D4", "DK 7272": "#00E5FF", "DK 73-73": "#9D4DFF", "Fecha 1": "#FF9ECB", "MEZCLA": "#FFFFFF", "Neum\u00e1tica 52 cm": "#FF2D95", "ST 9741": "#A6FF00", "ST 9833": "#FF7A00", "ST 9937": "#FFD400", "ST 9939": "#FF2D95", "ST 9939 VIP3": "#FF2D95", "Sin grafito": "#008C84", "Test": "#BDBDBD"}, "materiales_extra": ["#00FFA3", "#FF4D4D", "#FFE08A", "#7AD7FF", "#E0B3FF"], "stand": ["#F5E7D0", "#EACC99", "#DFB062", "#B38C69", "#6B543F"]}</script>
 <link rel="stylesheet" href="/rx/static/rx.css">
 <link rel="stylesheet" href="/rx/static/campo/campo.css">
 </head>
@@ -114,7 +115,7 @@
       <div class="map-regiones" id="lotes-regiones" role="group" aria-label="Resaltar una región"></div>
       <div class="brief brief-map" id="lotes-mapa-card" hidden></div>
     </div>
-    <p class="hint app-version">Versión 5ed589</p>
+    <p class="hint app-version">Versión 9297f9</p>
   </section>
 
   <section id="view-lote" hidden>
@@ -170,6 +171,10 @@
             <select id="f-unidad" class="u-pick" aria-label="Elegir o cambiar la unidad" required></select>
           </div>
           <div class="where" id="where" data-state="none">Esperando GPS…</div>
+          <section class="paso" id="paso-surco" aria-labelledby="paso-surco-t" hidden>
+            <h3 class="paso-t" id="paso-surco-t">¿A cuánto están los surcos? <span class="hint">(medí entre dos; se pregunta una sola vez en este lote)</span></h3>
+            <div class="chips" id="surco-chips" role="group" aria-labelledby="paso-surco-t"></div>
+          </section>
           <section class="paso hib" id="paso-hib" aria-labelledby="paso-hib-t" hidden>
             <h3 class="paso-t" id="paso-hib-t">Híbrido donde contás <span class="hint">(este lote tiene dos; elegilo en cada recuento)</span></h3>
             <div class="chips" id="hib-chips" role="group" aria-labelledby="paso-hib-t"></div>
@@ -259,12 +264,17 @@
       </div>
     </div>
   </section>
+  <dialog id="donde" class="donde" aria-labelledby="donde-t" aria-describedby="donde-p">
+    <h2 id="donde-t"></h2>
+    <p id="donde-p"></p>
+    <div class="donde-btns" id="donde-btns"></div>
+  </dialog>
 </main>
 <noscript><p class="msg msg-error">La recorrida necesita JavaScript activado en Chrome.</p></noscript>
 <script>window.CAMPO = {
   backend: {"anonKey": "sb_publishable_I8HZTXeDp6CsHunMeThAig_gbRfJdHW", "campana": "26-27", "kind": "nube", "url": "https://uvqmghntoklecpacjygx.supabase.co"},
   api: "/campo/api/lotes", post: "/campo/api/recuentos",
-  sw: "/campo/sw.js", scope: "/campo/", version: "5ed58973c1d0",
+  sw: "/campo/sw.js", scope: "/campo/", version: "9297f911f980",
   syncTag: "recuentos"
 };</script>
 <script src="/rx/static/vendor/leaflet.js"></script>

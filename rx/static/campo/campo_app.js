@@ -19,9 +19,9 @@
   const {
     LIMITS, GPS_BOX, MIN_TOMADO, MIN_N_FIRME, uuid4, localISO, when, plantsPerHa, kilo,
     metresBetween, bearing, fold, cropOf, presetsOf, presetOf, defaultPreset, milesimaM, presetMetros,
-    chipLabel, byTime, stand, standCv, logro, sameSpot, pct, inRange, isOdd, regionLabel, productName,
+    chipLabel, byTime, stand, standCv, logro, sameSpot, GOOD_GPS_M, elsewhere, parseSpacing, lotSpacing, pct, inRange, isOdd,
+    regionLabel, productName,
   } = window.CampoCalc;
-  const GOOD_GPS_M = 15;
   const STALE_GPS_MS = 120000;
   const LIST_RESORT_M = 150;
   const AUTO_SYNC_MS = 60000;   // while the app is open and something is waiting, try the PC this often
@@ -31,11 +31,14 @@
 
   // After saving a count the unit stays put (the next repetition is a few steps away, in the same unit): the GPS
   // only moves you to another unit if it puts you inside another check, or you walked this far away.
+  const DOUBLE_TAP_MS = 500;
   const HOLD_RELEASE_M = 40;
   const WALK_M = 20;   // between repetitions: past what the GPS can miss, and several fit in a check
   const LEGEND_OPEN_MAX = 6;   // dose rows that fit under the map without hiding the count card
   const state = { lot: null, pos: null, posAt: 0, manualUnit: false, hold: null, preset: null, photo: null, watch: null,
-    map: null, reach: null, mapMode: "dosis", editing: null, hibrido: null, photoJob: null, photoUrl: null, saving: false };
+    map: null, reach: null, mapMode: "dosis", editing: null, hibrido: null, photoJob: null, photoUrl: null, saving: false,
+    typedAt: null, surcoSure: true, lengthSaidAt: 0,
+    tap: null, movedUnder: null, beforeEdit: null };
 
   // ------------------------------------------------------------------ helpers --
   function toast(text, kind) {
@@ -283,7 +286,7 @@
     const doses = downloaded ? [...new Set(downloaded.unidades.map((u) => u.densidad))].sort((a, b) => a - b) : [];
     const head = el("div", "brief-head");
     head.append(el("span", "hud-k", kicker), el("span", "brief-dist", kicker === "Estás acá" ? "" : distanceText(metres)));
-    const meta = `${productName(l.material, l.cultivo)} · ${l.cultivo === "maiz" ? "maíz" : "soja"}` +
+    const meta = `${productName(l.material, l.cultivo, l.producto)} · ${l.cultivo === "maiz" ? "maíz" : "soja"}` +
       (doses.length ? ` · ${kilo(doses[0])}${doses.length > 1 ? "-" + kilo(doses[doses.length - 1]) : ""} ${downloaded.dens_unidad}` : "");
     const bar = el("div", "brief-bar");
     const n = l.n_unidades || 1;
@@ -310,7 +313,7 @@
     const main = el("span", "ll-main");
     const stateText = status === "curso" ? `${counted}/${l.n_unidades} · en curso` : STATUS_TEXT[status].toLowerCase();
     main.append(el("span", "ll-name", l.nombre),
-      el("span", "ll-sub", `${productName(l.material, l.cultivo)} · ${stateText}`));
+      el("span", "ll-sub", `${productName(l.material, l.cultivo, l.producto)} · ${stateText}`));
     line.append(main);
     if (status === "completo") line.append(el("span", "ll-tag", "Completo"));
     line.append(el("span", "ll-dist", withDistance ? distanceText(metres) : ""));
@@ -320,7 +323,8 @@
 
   // ---- B: every lot on one map, like a strategy game's campaign map ----------------------------------------
   // Crop colour; solid = started or complete, faint = not started. You on it. Tapping a lot shows its briefing.
-  const LOT_COLOURS = { soja: "#009D57", maiz: "#005FAE" };
+  const K = JSON.parse(document.getElementById("sp-colores").textContent).c;   // rx_app/colores.py
+  const LOT_COLOURS = { soja: K["verde-stine"], maiz: K["azul-maiz"] };
   function renderLotsMap(rows, pos) {
     if (!state.lotsMap) {
       state.lotsMap = L.map($("lotes-mapa"), { zoomControl: false, attributionControl: true, maxZoom: 18 });
@@ -343,8 +347,8 @@
       const chosen = r.l.id === state.lotsMapSel;   // the lot whose briefing is open: bigger, blue ring
       const out = region && r.l.region !== region;   // outside the chosen region: light, small, behind
       const m = L.circleMarker([r.pin.lat, r.pin.lon], { radius: chosen ? 16 : out ? 7 : r.status === "completo" ? 13 : 11,
-        color: chosen ? "#1a8cff" : "#fff", weight: chosen ? 5 : out ? 1 : started ? 3 : 1.5,
-        opacity: out ? 0.35 : 1, fillColor: out ? "#C8C8C8" : c, fillOpacity: out ? 0.3 : started ? 1 : 0.45 });
+        color: chosen ? K.yo : K.blanco, weight: chosen ? 5 : out ? 1 : started ? 3 : 1.5,
+        opacity: out ? 0.35 : 1, fillColor: out ? K["oscuro-tinta-suave"] : c, fillOpacity: out ? 0.3 : started ? 1 : 0.45 });
       if (!out && region) regionPts.push([r.pin.lat, r.pin.lon]);
       m.bindTooltip(r.l.nombre, { direction: "top", offset: [0, -10], className: "lot-tip" });
       m.on("click", () => { state.lotsMapSel = r.l.id; renderLots().catch(() => {}); });
@@ -352,7 +356,7 @@
       pts.push([r.pin.lat, r.pin.lon]);
     });
     if (pos) {
-      L.circleMarker([pos.lat, pos.lon], { radius: 8, color: "#fff", weight: 3, fillColor: "#1a8cff", fillOpacity: 1 }).addTo(state.lotsLayer);
+      L.circleMarker([pos.lat, pos.lon], { radius: 8, color: K.blanco, weight: 3, fillColor: K.yo, fillOpacity: 1 }).addTo(state.lotsLayer);
       pts.push([pos.lat, pos.lon]);
     }
     // fit once to everything, and again every time the region changes (to its lots, or back to all)
@@ -440,12 +444,13 @@
     state.hold = null;
     state.cardUnit = undefined;
     document.body.dataset.cultivo = lot.cultivo;
-    document.body.style.setProperty("--led", getComputedStyle(document.body).getPropertyValue(lot.cultivo === "maiz" ? "--led-maiz" : "--led-soja"));
+    const crop = lot.cultivo === "maiz" ? "maiz" : "soja";
+    for (const name of ["--led", "--sobre-led"]) document.body.style.setProperty(name, `var(${name}-${crop})`);
     $("view-lotes").hidden = true;
     $("view-lote").hidden = false;
     window.scrollTo(0, 0);   // opened from far down the list: start at the map, not half way down the card
     $("lote-nombre").textContent = lot.nombre;
-    $("lote-meta").textContent = `${productName(lot.material, lot.cultivo)} · ${lot.region} · Rx en ${lot.dens_unidad}`;
+    $("lote-meta").textContent = `${productName(lot.material, lot.cultivo, lot.producto)} · ${lot.region} · Rx en ${lot.dens_unidad}`;
     $("lote-llegar").replaceChildren();
     addRouteLinks($("lote-llegar"), lot);
     $("r-obj-label").textContent = objectiveLabel(lot);
@@ -543,8 +548,9 @@
   }
 
   async function setFormDefaults(lot) {
-    const surco = await DB.pref("surco-" + lot.id, lot.surco_m);
-    $("f-surco").value = surco;
+    const surco = lotSpacing(lot, await DB.pref("surco-" + lot.id, null));
+    $("f-surco").value = surco.m;
+    state.surcoSure = surco.sure;
     // Strips with their own row spacing: one spacing for the whole lot would be wrong for half of them.
     $("btn-surco-lote").closest(".backup-row").hidden = lot.unidades.some((u) => u.surco_m);
     renderChips(lot);
@@ -558,6 +564,7 @@
     }
     $("f-estadio").value = await DB.pref("estadio-" + lot.id, "");
     clearCount();
+    renderSurcoAsk(selectedUnit());
   }
 
   function renderChips(lot) {
@@ -590,7 +597,7 @@
       b.classList.toggle("is-on", on);
       b.setAttribute("aria-pressed", String(on));
     });
-    if (remember) rememberSample();
+    if (remember) { rememberSample(); clearError(); }
     updateMuestra();
     compute();
   }
@@ -602,18 +609,103 @@
       .catch(() => toast("No se pudo recordar la muestra en la tablet: vale solo para este recuento.", "error"));
   }
 
-  // The row spacing changed: 1/1000 ha changes its length, the chips their labels.
-  function onSpacing() {
-    const lot = state.lot;
-    if (!lot) return;
-    const surco = Number($("f-surco").value);
-    if (state.preset === "milesima") $("f-metros").value = milesimaM(surco);
+  // Nobody told the PC how far apart this lot's rows are: the count waits for it, instead of assuming 52 cm (2/12
+  // Bertoni, sown at 38: 27 % fewer plants than there were, and nothing looked wrong). A strip with its own does not ask.
+  const SURCOS_CM = [38, 42, 52, 70];
+  function needsSpacing(u) {
+    return !state.surcoSure && !state.editing && !(u && u.surco_m) && !state.lot.unidades.every((x) => x.surco_m);
+  }
+
+  function renderSurcoAsk(u) {
+    const box = $("surco-chips");
+    const asks = needsSpacing(u);
+    $("paso-surco").hidden = !asks;
+    // One place to answer. Written in the field, the tap that left it made the question go away and the keypad move
+    // up under the finger: the first digit was lost (160 plants saved as 60).
+    $("f-surco").closest(".field").hidden = asks;
+    if (box.childElementCount) return;
+    SURCOS_CM.forEach((cm) => box.appendChild(button(`${cm} cm`, () => confirmSpacing(cm / 100), true)));
+    box.appendChild(button("Otra", () => {
+      const said = window.prompt("Distancia entre surcos, en centímetros (por ejemplo 52,5):", "");
+      if (said === null) return;
+      const m = parseSpacing(said);
+      if (m == null) return toast("Distancia entre surcos: entre 15 y 120 cm.", "error");
+      confirmSpacing(m);
+    }, true));
+    box.querySelectorAll("button").forEach((b) => b.classList.add("chip"));
+  }
+
+  // The chips say how long each sample is. 1/1000 ha is as long as the spacing says: unknown, it does not say it.
+  function labelChips() {
+    const lot = state.lot, surco = Number($("f-surco").value), unknown = needsSpacing(selectedUnit());
     document.querySelectorAll("#muestra-chips .chip").forEach((b) => {
       const p = presetOf(lot, b.dataset.preset);
-      if (p) b.textContent = chipLabel(p, surco);
+      if (!p) return;
+      const label = unknown && p.key === "milesima" ? "1/1000 ha" : chipLabel(p, surco);
+      if (b.textContent !== label) b.textContent = label;
     });
+  }
+
+  // What was tapped goes away and something else takes its place under the finger: the second tap of a double tap is
+  // not for that (a hybrid nobody chose, a digit in the number).
+  function movedUnderFinger() { state.movedUnder = state.tap && { ...state.tap, at: performance.now() }; }
+
+  function dropSecondTap(e) {
+    const m = state.movedUnder;
+    if (m && performance.now() - m.at < DOUBLE_TAP_MS && Math.hypot(e.clientX - m.x, e.clientY - m.y) < 40) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    state.tap = { x: e.clientX, y: e.clientY };
+  }
+
+  function confirmSpacing(m) {
+    const unknown = needsSpacing(selectedUnit());
+    $("f-surco").value = m;
+    clearError();
+    rememberSpacing(m).catch(() => toast("No se pudo recordar la distancia en la tablet: vale hasta que cierres el lote.", "error"));
+    onSpacing(unknown);
+    if (unknown) movedUnderFinger();
+  }
+
+  // Correcting a count: the person says it is from a unit whose rows are at another spacing (two planters in one lot).
+  function editedUnitSpacing(u) {
+    if (!state.editing || !u || !u.surco_m || Number($("f-surco").value) === u.surco_m) return;
+    $("f-surco").value = u.surco_m;
+    keepMetres();
+    onSpacing();
+    formError(`En ${u.nombre} los surcos están a ${cmText(u.surco_m)}: el recuento pasa a esa distancia y sigue con ` +
+      `${$("f-metros").value.replace(".", ",")} m contados. Si está bien, guardá.`);
+  }
+
+  // The metres of a saved count are the ones measured then: no change of spacing rewrites them.
+  function keepMetres() { if (state.preset === "milesima") setPreset("otro", false); }
+
+  // Said or measured in this lot. It holds until the PC sends the lot with another one (lotSpacing).
+  function rememberSpacing(m, lot = state.lot) {
+    if (state.lot === lot) state.surcoSure = true;   // a count may finish being saved with another lot open
+    return DB.setPref("surco-" + lot.id, { m, lote: lot.surco_confirmado ? lot.surco_m : null });
+  }
+
+  function cmText(m) { return `${nf1.format(m * 100)} cm`; }
+
+  // The row spacing changed: 1/1000 ha changes its length, the chips their labels.
+  // `unknown`: until now nobody had said it, so neither had the app said how long the sample was.
+  function onSpacing(unknown) {
+    const lot = state.lot;
+    if (!lot) return;
+    const surco = Number($("f-surco").value), before = Number($("f-metros").value);
+    if (state.preset === "milesima") $("f-metros").value = milesimaM(surco);
+    const metros = Number($("f-metros").value);
     updateMuestra();
     compute();
+    // A number already typed was counted over some length, and it is not this new one unless the person says so.
+    if (numberTyped() && !state.editing && (metros !== before || (unknown === true && state.preset === "milesima"))) {
+      state.lengthSaidAt = performance.now();
+      formError(`Con surcos a ${cmText(surco)}, 1/1000 ha son ${String(metros).replace(".", ",")} m. ` +
+        "Si contaste eso, tocá Guardar; si contaste otro largo, cargalo en «Otro largo».");
+    }
   }
 
   // ------------------------------------------------- hybrid of the count (IHF JO) --
@@ -629,7 +721,7 @@
     hibs.forEach((h) => {
       const b = document.createElement("button");
       b.type = "button";
-      b.className = "chip hib-chip" + (state.hibrido === h ? " is-on" : "");
+      b.className = "chip secondary hib-chip" + (state.hibrido === h ? " is-on" : "");
       b.setAttribute("aria-pressed", String(state.hibrido === h));
       b.textContent = h;
       const dot = document.createElement("i");
@@ -651,8 +743,9 @@
     state.hibrido = null;
     renderHibridos();
     ["f-contadas", "f-dobles", "f-fallas", "f-obs"].forEach((id) => ($(id).value = ""));
+    state.typedAt = null;
     dropPhoto();
-    $("form-error").hidden = true;
+    clearError();
   }
 
   // Counts per unit: what the PC already had when the lot was downloaded (or what this tablet sent,
@@ -802,8 +895,14 @@
   function updateMuestra() {
     const surcos = Number($("f-surcos").value), metros = Number($("f-metros").value), surco = Number($("f-surco").value);
     const box = $("muestra-big");
+    labelChips();
     box.innerHTML = "";
     const add = (tag, text) => { const e = document.createElement(tag); e.textContent = text; box.appendChild(e); return e; };
+    if (needsSpacing(selectedUnit())) {   // 1/1000 ha of maize is as long as the spacing says
+      add("span", "Primero, a cuánto están los surcos");
+      $("dock-muestra").textContent = "Falta la distancia entre surcos";
+      return;
+    }
     if (!(surcos > 0 && metros > 0)) { add("span", "Elegí cuánto vas a contar"); return; }
     add("span", "Contá ");
     add("b", `${String(metros).replace(".", ",")} m`);
@@ -824,9 +923,23 @@
     if (k === "C") input.value = "";
     else if (k === "<") input.value = input.value.slice(0, -1);
     else if (input.value.length < 4) input.value = (input.value === "0" ? "" : input.value) + k;
-    $("form-error").hidden = true;
+    clearError();
+    onTyped();
+  }
+
+  // The first digit remembers where it was typed: the number belongs to that unit even if you save it further on
+  // (gpsMoves, unitCounted). Erased, the GPS chooses again.
+  function onTyped() {
+    if (!numberTyped()) {
+      state.typedAt = null;
+      if (!state.manualUnit && !state.editing) followGps();
+    } else if (!state.typedAt) {
+      state.typedAt = freshPos();
+    }
     compute();
   }
+
+  function numberTyped() { return $("f-contadas").value !== ""; }
 
   async function renderRecs() {
     const lot = state.lot;
@@ -970,7 +1083,9 @@
     if (!state.lot || !lotView()) return;
     state.map.setMe(pos.lat, pos.lon, pos.acc);
     renderNext();
-    if (!state.manualUnit) {
+    if (state.manualUnit) {
+      if (!state.editing) showWhere();
+    } else {
       const hit = window.CampoMap.locate(state.lot, pos.lat, pos.lon);
       const cur = selectedUnit();
       if (gpsMoves(hit, cur, pos)) {
@@ -987,8 +1102,10 @@
   // signal) and, right after a save, keeps it unless you walked into another check or well away from it.
   function gpsMoves(hit, cur, pos) {
     if (!hit.unidad) return false;
+    if (cur && hit.unidad.id === cur.id) return false;
+    // It was counted in this one, or before there was one: the person says where (22/12: it went to the next check).
+    if (numberTyped()) return false;
     if (!cur) return true;
-    if (hit.unidad.id === cur.id) return false;
     if (!state.hold || state.hold.id !== cur.id) return true;
     if (hit.unidad.tipo === "check") return true;
     return state.hold.lat != null && metresBetween(pos, state.hold) > HOLD_RELEASE_M;
@@ -997,19 +1114,38 @@
   // The box above the form: where the GPS puts you, or the unit you chose by hand.
   function showWhere(hit, pos) {
     const el = $("where");
-    el.innerHTML = "";
-    const text = (t) => el.appendChild(document.createTextNode(t));
+    // The GPS speaks every second: the button stays the same element while it says the same, or a tap on it is lost.
+    const text = (t, label, onTap) => {
+      const old = el.querySelector("button");
+      const b = !label ? null : old && old.textContent === label ? old : button(label, () => b.onTap(), true);
+      if (b) b.onTap = onTap;
+      if (old && old !== b) old.remove();
+      if (!el.firstChild || el.firstChild === b) el.prepend(document.createTextNode(""));
+      el.firstChild.nodeValue = t;
+      if (b && b !== old) el.appendChild(b);
+    };
     const cur = selectedUnit();
     if (state.editing) {
       el.dataset.state = "edge";
-      text(`Corrigiendo el recuento de las ${when(state.editing.tomado_at)}: cambiá lo que haga falta y guardá.`);
-      el.appendChild(button("Cancelar", () => endEdit().catch((err) => toast(err.message, "error")), true));
+      text(`Corrigiendo el recuento de las ${when(state.editing.tomado_at)}: cambiá lo que haga falta y guardá.`,
+        "Cancelar", () => endEdit().catch((err) => toast(err.message, "error")));
       return;
     }
     if (state.manualUnit) {
-      el.dataset.state = cur ? "core" : "none";
-      text(cur ? "Elegida a mano para este recuento: al guardar vuelve a mandar el GPS." : "Elegí la unidad.");
-      if (freshPos()) el.appendChild(button("Usar GPS", () => { state.manualUnit = false; state.hold = null; followGps(); }, true));
+      const far = cur && farFrom(cur);
+      el.dataset.state = far ? "edge" : cur ? "core" : "none";
+      text(!cur ? "Elegí la unidad."
+        : !far ? "Elegida a mano para este recuento: al guardar vuelve a mandar el GPS."
+          : far.unidad ? `Elegiste ${cur.nombre} y estás en ${far.unidad.nombre}, a ${metresText(far.metres)}.`
+            : `Elegiste ${cur.nombre} y estás a ${metresText(far.metres)}.`,
+      freshPos() && "Usar GPS", () => {
+        const p = freshPos(), here = p && window.CampoMap.locate(state.lot, p.lat, p.lon).unidad;
+        clearError();
+        state.manualUnit = false;
+        state.hold = null;
+        if (here) $("f-unidad").value = here.id;   // asked for: a number already typed does not hold it back
+        followGps();
+      });
       return;
     }
     if (!hit) {
@@ -1018,17 +1154,19 @@
       return;
     }
     const acc = pos ? ` · GPS ±${Math.round(pos.acc)} m` : "";
+    const other = hit.unidad;
+    const passTo = () => { clearError(); state.hold = null; $("f-unidad").value = other.id; followGps(); };
     if (!cur) {
       el.dataset.state = "outside";
-      text("Fuera de las unidades de la Rx" + acc + ". Tocá la unidad en el mapa si corresponde.");
+      if (other) text(`Escribiste el número sin unidad elegida. El GPS te ubica en ${other.nombre}${acc}. ¿Contaste ahí?`, `Pasar a ${other.nombre}`, passTo);
+      else text("Fuera de las unidades de la Rx" + acc + ". Tocá la unidad en el mapa si corresponde.");
       return;
     }
-    if (!hit.unidad || hit.unidad.id !== cur.id) {
+    if (!other || other.id !== cur.id) {
       // kept on purpose (gpsMoves): say so, and offer the unit the GPS sees, if any
       el.dataset.state = "edge";
-      text((hit.unidad ? `El GPS te ubica en ${hit.unidad.nombre}` : "Fuera de las unidades de la Rx") + acc + ` · sigue elegida ${cur.nombre}.`);
-      const other = hit.unidad;
-      if (other) el.appendChild(button(`Pasar a ${other.nombre}`, () => { state.hold = null; $("f-unidad").value = other.id; followGps(); }, true));
+      text((other ? `El GPS te ubica en ${other.nombre}` : "Fuera de las unidades de la Rx") + acc + ` · sigue elegida ${cur.nombre}.`,
+        other && `Pasar a ${other.nombre}`, passTo);
       return;
     }
     const u = hit.unidad;
@@ -1050,10 +1188,49 @@
     text(note + acc);
   }
 
+  // Where the GPS puts you when that is not `u`, with enough certainty to say so: {unidad (or null), metres}, else null.
+  function farFrom(u) {
+    const pos = freshPos();
+    if (!pos) return null;
+    const here = window.CampoMap.locate(state.lot, pos.lat, pos.lon).unidad;
+    if (here && here.id === u.id) return null;
+    const metres = window.CampoMap.metresTo(u, pos);
+    return elsewhere(here && here.tipo, metres, pos.acc) ? { unidad: here, metres } : null;
+  }
+
+  function metresText(m) { return m < 1000 ? `${Math.max(1, Math.round(m))} m` : `${nf1.format(m / 1000)} km`; }
+
+  // The unit the plants were counted in. The GPS knows where the tablet is now, not where the person counted: when the
+  // two differ the app asks. null = back to the form, nothing saved.
+  function unitCounted(u) {
+    const far = farFrom(u);
+    if (!far) return Promise.resolve(u);
+    const box = $("donde"), here = far.unidad;
+    $("donde-t").textContent = "¿Dónde contaste?";
+    $("donde-p").textContent = here ? `Ahora estás en ${here.nombre}, a ${metresText(far.metres)} de ${u.nombre}.`
+      : `Ahora estás a ${metresText(far.metres)} de ${u.nombre}, fuera de las unidades del lote.`;
+    return new Promise((resolve) => {
+      let answer = null;
+      const opened = performance.now();
+      const say = (unit) => () => {
+        if (performance.now() - opened < DOUBLE_TAP_MS) return;   // the second tap on Guardar, not an answer
+        answer = unit;
+        box.close();
+        movedUnderFinger();
+      };
+      $("donde-btns").replaceChildren(button(`En ${u.nombre}`, say(u)), ...(here ? [button(`En ${here.nombre}`, say(here))] : []),
+        button("Volver sin guardar", say(null), true));
+      box.addEventListener("close", () => resolve(answer), { once: true });   // Android's back button closes it too
+      box.showModal();
+    });
+  }
+
   function pickUnit(u) {
+    clearError();
     state.manualUnit = true;
     state.hold = null;
     $("f-unidad").value = u.id;
+    editedUnitSpacing(u);
     showWhere();
     compute();
     $("f-contadas").focus();
@@ -1082,8 +1259,9 @@
       if (state.map) state.map.select(u ? u.id : null);
     }
     updateMuestra();
-    const pl = plantsPerHa(Number($("f-contadas").value), Number($("f-surcos").value), Number($("f-metros").value),
-      Number($("f-surco").value));
+    renderSurcoAsk(u);
+    const pl = needsSpacing(u) ? null : plantsPerHa(Number($("f-contadas").value), Number($("f-surcos").value),
+      Number($("f-metros").value), Number($("f-surco").value));
     const typed = $("f-contadas").value !== "";
     $("r-plha").textContent = typed && pl != null ? nf0.format(pl) : "—";
     $("r-obj").textContent = typed && pl != null && u ? Math.round(100 * pl / u.densidad) + " %" : "—";
@@ -1145,6 +1323,11 @@
     });
   }
 
+  function clearError() {
+    $("form-error").hidden = true;
+    state.lengthSaidAt = 0;
+  }
+
   function formError(text) {
     const el = $("form-error");
     el.textContent = text;
@@ -1175,6 +1358,10 @@
       obs: $("f-obs").value.trim() || null, ...(hibridosOf(lot).length ? { hibrido: state.hibrido } : {}) };
     const { surcos, metros, surco_m, contadas, dobles, fallas } = fields;
     if (!u) return { error: "Elegí la unidad donde contaste (tocala en el mapa o en la lista)." };
+    if (needsSpacing(u)) {
+      $("paso-surco").scrollIntoView({ block: "center" });
+      return { error: "Falta la distancia entre surcos de este lote: medila y elegila arriba." };
+    }
     if (!whole(contadas)) return { error: "Cargá las plantas contadas (número entero)." };
     if (!whole(surcos) || !inRange(surcos, LIMITS.surcos)) return { error: "Surcos: entre 1 y 10." };
     if (!inRange(metros, LIMITS.metros)) return { error: "Metros: entre 0,5 y 100." };
@@ -1199,15 +1386,43 @@
     return t.put("recuentos", rec).then(() => photo && t.put("fotos", { uuid: rec.uuid, blob: photo }));
   }
 
+  // The person says it was counted in the unit they stand in. A strip with other rows changes the sample: they see the
+  // new one and save again, instead of a number counted over one length going out with another.
+  function moveCount(u, fields) {
+    state.manualUnit = false;
+    state.hold = null;
+    $("f-unidad").value = u.id;
+    compute();
+    showWhere(window.CampoMap.locate(state.lot, state.pos.lat, state.pos.lon), state.pos);
+    const metros = Number($("f-metros").value), surco = Number($("f-surco").value);
+    if (metros === fields.metros && surco === fields.surco_m) return true;
+    formError(`En ${u.nombre} los surcos están a ${cmText(surco)} y la muestra es de ` +
+      `${String(metros).replace(".", ",")} m. Si contaste eso, tocá Guardar.`);
+    return false;
+  }
+
+  // Where the count was taken: here, or where its number was typed if that was nearer to its unit.
+  function countPlace(u) {
+    const now = freshPos(), at = state.typedAt;
+    if (!at) return now;
+    const far = (p) => window.CampoMap.metresTo(u, p);
+    return far(at) < (now ? far(now) : GOOD_GPS_M) ? at : now;
+  }
+
   async function saveNew() {
-    const lot = state.lot, u = selectedUnit();
+    const lot = state.lot, chosen = selectedUnit();
     if (Date.now() < Date.parse(MIN_TOMADO)) {
       return formError("La fecha de la tablet está mal: corregila en Ajustes → Fecha y hora antes de cargar.");
     }
-    const { fields, error } = readForm(lot, u);
+    const { fields, error } = readForm(lot, chosen);
     if (error) return formError(error);
+    // The tap that left the spacing field is the same that got here: nobody has read yet that the length changed.
+    if (performance.now() - state.lengthSaidAt < DOUBLE_TAP_MS && state.lengthSaidAt) return;
+    const u = await unitCounted(chosen);
+    if (!u || state.lot !== lot || $("view-lote").hidden) return;
+    if (u !== chosen && !moveCount(u, fields)) return;
     if (!believes(fields, u)) return;
-    const pos = freshPos();
+    const pos = countPlace(u);
     const hit = pos ? window.CampoMap.locate(lot, pos.lat, pos.lon) : { unidad: null, en_nucleo: null };
     const inUnit = !!hit.unidad && hit.unidad.id === u.id;
     const rec = {
@@ -1226,7 +1441,7 @@
       return formError("No se pudo guardar en la tablet: " + err.message);
     }
     const remember = [DB.setPref("estadio-" + lot.id, rec.estadio || "")];
-    if (!u.surco_m) remember.push(DB.setPref("surco-" + lot.id, rec.surco_m));   // a unit with its own spacing sets it itself
+    if (!u.surco_m) remember.push(rememberSpacing(rec.surco_m, lot));   // a unit with its own spacing sets it itself
     await Promise.all(remember).catch(() => { /* the count is saved: next time the spacing starts at the lot's */ });
     const n = (await DB.byLote(lot.id)).filter((r) => r.unidad_id === u.id).length;
     toast(`Guardado en la tablet: ${u.nombre}, repetición ${n} · ${nf0.format(rec.pl_ha)} pl/ha`);
@@ -1307,6 +1522,8 @@
   // Load a saved count into the form; saving changes it instead of adding a new one. Where and when it
   // was taken stay; the PC gets the change in the next file (archivo) because it is pending again.
   async function startEdit(r) {
+    clearError();   // what it said was about the count being typed
+    if (!state.editing) state.beforeEdit = { unidad: $("f-unidad").value, manual: state.manualUnit };
     state.editing = r;
     state.manualUnit = true;
     state.hold = null;
@@ -1335,7 +1552,10 @@
 
   async function endEdit() {
     state.editing = null;
-    state.manualUnit = false;
+    // Back to the unit of before. With GPS it decides again; without, that is the one the person had chosen.
+    $("f-unidad").value = state.beforeEdit ? state.beforeEdit.unidad : "";
+    state.manualUnit = !freshPos() && !!(state.beforeEdit && state.beforeEdit.manual);
+    state.beforeEdit = null;
     await setFormDefaults(state.lot);
     state.cardUnit = null;   // draw the card again whatever the unit, and with it the row spacing of one that has its own
     followGps();
@@ -1391,11 +1611,6 @@
   // metros stay as measured in the field. Counts the backend cannot correct any more are left as they are.
   function editable(r) { return !isDone(r) || BACKEND.manual || !!BACKEND.deleteCount; }
 
-  function parseSpacing(text) {
-    const v = Number(String(text || "").trim().replace(",", "."));
-    return inRange(v, LIMITS.surco) ? Math.round(v * 100) / 100 : null;
-  }
-
   async function changeLotSpacing() {
     const lot = state.lot;
     const recs = await DB.byLote(lot.id);
@@ -1407,17 +1622,18 @@
     const todo = recs.filter((r) => r.surco_m !== surco);
     const blocked = todo.filter((r) => !editable(r));
     const change = todo.filter(editable);
+    const from = [...new Set(change.map((r) => fmt(r.surco_m)))].join(" / ");
+    if (change.length && !window.confirm(`¿Pasar ${change.length} recuento${change.length === 1 ? "" : "s"} de ${from} m a ${fmt(surco)} m entre surcos? ` +
+      "Las pl/ha se recalculan; las plantas contadas y los metros no cambian.")) return;
     if (state.editing) await endEdit();
-    await DB.setPref("surco-" + lot.id, surco);
+    const unknown = needsSpacing(selectedUnit());
+    await rememberSpacing(surco);
     $("f-surco").value = surco;
-    onSpacing();
+    onSpacing(unknown);
     if (!change.length) {
       return toast(blocked.length ? `${blocked.length === 1 ? "El recuento ya está" : `Los ${blocked.length} recuentos ya están`} en la PC y no se puede${blocked.length === 1 ? "" : "n"} cambiar desde acá.`
         : `Todos los recuentos ya estaban a ${fmt(surco)} m. Los próximos se cargan a ${fmt(surco)} m.`);
     }
-    const from = [...new Set(change.map((r) => fmt(r.surco_m)))].join(" / ");
-    if (!window.confirm(`¿Pasar ${change.length} recuento${change.length === 1 ? "" : "s"} de ${from} m a ${fmt(surco)} m entre surcos? ` +
-      "Las pl/ha se recalculan; las plantas contadas y los metros no cambian.")) return;
     for (const { uuid } of change) {
       await DB.update("recuentos", uuid, (r) => r && Object.assign(r, pendingAgain(r),
         { surco_m: surco, pl_ha: plantsPerHa(r.contadas, r.surcos, r.metros, surco) }));
@@ -1626,6 +1842,7 @@
   // ----------------------------------------------------------------- routing --
   function route() {
     if (!$("view-login").hidden) return;   // the cloud version first needs a user
+    if ($("donde").open) $("donde").close();
     const m = /^#lote-(\d+)$/.exec(location.hash);
     if (m) { openLot(Number(m[1])).catch((err) => toast("No se pudo abrir el lote: " + err.message, "error")); return; }
     $("view-lote").hidden = true;
@@ -1678,17 +1895,31 @@
     $("btn-fit").addEventListener("click", () => state.map && state.map.fit());
     $("form").addEventListener("submit", (e) => save(e).catch((err) => formError(err.message)));
     $("form").addEventListener("input", compute);
+    document.addEventListener("click", dropSecondTap, true);
     // Big on-screen keypad for the count (the field never opens Android's keyboard); a PC keyboard works too.
     document.querySelectorAll("#keypad .key").forEach((b) => b.addEventListener("click", () => onKey(b.dataset.k)));
-    $("f-contadas").addEventListener("input", (e) => { e.target.value = e.target.value.replace(/\D/g, "").slice(0, 4); });
+    $("f-contadas").addEventListener("input", (e) => { e.target.value = e.target.value.replace(/\D/g, "").slice(0, 4); onTyped(); });
     $("f-unidad").addEventListener("change", () => {
+      clearError();
       state.manualUnit = true;
       state.hold = null;
+      editedUnitSpacing(selectedUnit());
       showWhere();
       compute();
     });
-    $("f-surco").addEventListener("change", onSpacing);
-    ["f-surcos", "f-metros"].forEach((id) => $(id).addEventListener("change", () => { if (state.preset === "otro") rememberSample(); }));
+    $("f-surco").addEventListener("change", () => {
+      const m = parseSpacing($("f-surco").value), u = selectedUnit();
+      if (m == null) return formError("Distancia entre surcos: entre 0,15 y 1,2 m.");
+      if (!state.editing && !(u && u.surco_m)) return confirmSpacing(m);
+      clearError();
+      $("f-surco").value = m;
+      if (state.editing) keepMetres();
+      onSpacing();
+    });
+    ["f-surcos", "f-metros"].forEach((id) => $(id).addEventListener("change", () => {
+      clearError();
+      if (state.preset === "otro") rememberSample();
+    }));
     setTema(localGet("campo-tema", "oscuro"));
     $("btn-tema").addEventListener("click", () => setTema(document.documentElement.dataset.tema === "claro" ? "oscuro" : "claro"));
     setMapMode(localGet("campo-mapa", "dosis"));
