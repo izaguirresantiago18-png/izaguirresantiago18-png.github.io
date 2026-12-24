@@ -14,7 +14,7 @@
 // (30/11: the theme button showed, the map colours did nothing): ask the worker which version it is and, if
 // it is another one, get the new worker and reload once. Without a worker the code came from the network.
 (function () {
-  var WANT = "9297f911f980", KEY = "campo-recarga-" + WANT, sw = navigator.serviceWorker;
+  var WANT = "21fffd927f36", KEY = "campo-recarga-" + WANT, sw = navigator.serviceWorker;
   if (!sw || !sw.controller || !window.MessageChannel) return;
   function ask(worker) {
     return new Promise(function (resolve) {
@@ -62,19 +62,28 @@
 <link rel="stylesheet" href="/rx/static/campo/campo.css">
 </head>
 <body class="campo" data-cultivo="">
-<header class="topbar campo-bar">
-  <a class="brand" href="#" data-nav="lotes">
-    <img src="/rx/static/logo_stine_agronomia.png" alt="Stine Agronomía">
-    <img class="logo-sp" src="/rx/static/logo_semilla_plantada.png" alt="Semilla Plantada">
-  </a>
-  <span class="net" id="net" role="status" aria-live="polite">…</span>
-  <span class="pending" id="pending" role="status" aria-live="polite"></span>
-  <span class="who" id="who"></span>
-  <button type="button" id="btn-relogin" hidden>Iniciar sesión</button>
-  <button type="button" id="btn-logout" class="secondary" hidden>Salir</button>
-  <button type="button" id="btn-sync" class="secondary">Sincronizar</button>
-  <button type="button" id="btn-tema" class="secondary tema-btn" aria-label="Pasar a fondo blanco" title="Pasar a fondo blanco">☀</button>
+<!-- one row, like the PC's: Stine, the program, and one thing to read, whether everything was sent. The rest is behind it -->
+<header class="campo-bar">
+  <img class="bar-stine" src="/rx/static/logo_stine_blanco.png" alt="Stine Agronomía">
+  <a class="bar-sp" href="#" data-nav="lotes"><img src="/rx/static/logo_semilla_plantada.png" alt="Semilla Plantada, volver a los lotes"></a>
+  <details class="bar-estado" id="estado">
+    <summary><span class="es-punto" id="es-punto" aria-hidden="true"></span><span class="es-texto" role="status" aria-live="polite"><span id="es-red"></span><b id="es-envio">…</b></span></summary>
+    <div class="es-panel">
+      <p><span class="net" id="net">…</span> <span class="pending" id="pending"></span></p>
+      <p class="who" id="who"></p>
+      <button type="button" id="btn-relogin" hidden>Iniciar sesión</button>
+      <button type="button" id="btn-sync">Sincronizar</button>
+      <button type="button" id="btn-tema" class="secondary"></button>
+      <button type="button" id="btn-logout" class="secondary" hidden>Cerrar sesión</button>
+    </div>
+  </details>
 </header>
+<!-- the opening (campo_apertura.js): over the app and its header, under the notice that follows it. It says nothing the
+     list does not say, so a screen reader goes straight to the list -->
+<div class="apertura" id="apertura" aria-hidden="true" hidden>
+  <canvas></canvas>
+  <div class="ap-texto"><span class="ap-antes"></span><b class="ap-nombre"></b><span class="ap-despues" data-campana="campaña 26/27"></span></div>
+</div>
 <p class="msg msg-warning campo-toast" id="toast" role="alert" hidden></p>
 <p class="msg msg-error campo-reloj" id="reloj" role="alert" hidden></p>
 
@@ -92,10 +101,7 @@
   </section>
 
   <section id="view-lotes">
-    <div class="head-row">
-      <h1>Semilla Plantada 26/27</h1>
-      <p class="hint" id="lotes-info"></p>
-    </div>
+    <h1 class="solo-lector">Lotes de la campaña 26/27</h1>
     <div class="brief" id="aqui" hidden></div>
     <div class="lotes-tools">
       <div class="seg" id="lotes-vista" role="group" aria-label="Ver los lotes en lista o en mapa">
@@ -115,7 +121,8 @@
       <div class="map-regiones" id="lotes-regiones" role="group" aria-label="Resaltar una región"></div>
       <div class="brief brief-map" id="lotes-mapa-card" hidden></div>
     </div>
-    <p class="hint app-version">Versión 9297f9</p>
+    <p class="hint" id="lotes-info"></p>
+    <p class="hint app-version">Versión 21fffd</p>
   </section>
 
   <section id="view-lote" hidden>
@@ -274,7 +281,7 @@
 <script>window.CAMPO = {
   backend: {"anonKey": "sb_publishable_I8HZTXeDp6CsHunMeThAig_gbRfJdHW", "campana": "26-27", "kind": "nube", "url": "https://uvqmghntoklecpacjygx.supabase.co"},
   api: "/campo/api/lotes", post: "/campo/api/recuentos",
-  sw: "/campo/sw.js", scope: "/campo/", version: "9297f911f980",
+  sw: "/campo/sw.js", scope: "/campo/", version: "21fffd927f36",
   syncTag: "recuentos"
 };</script>
 <script src="/rx/static/vendor/leaflet.js"></script>
@@ -284,6 +291,7 @@
 <script src="/rx/static/campo/campo_map.js"></script>
 <script src="/rx/static/campo/campo_calc.js"></script>
 <script src="/rx/static/campo/campo_export.js"></script>
+<script src="/rx/static/campo/campo_apertura.js"></script>
 <script src="/rx/static/campo/campo_app.js"></script>
 </body>
 </html>

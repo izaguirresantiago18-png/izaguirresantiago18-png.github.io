@@ -11,6 +11,7 @@
   const DB = window.CampoDB;
   const SYNC = window.CampoSync;
   const BACKEND = window.CampoBackend.create(CFG.backend);   // the cloud (Supabase), a file to share, or the PC
+  const APERTURA = window.CampoApertura;
   const W = BACKEND.words;
   // A count is done once the other side has it: sent to the PC/cloud, or shared as a file (archivo mode).
   const isDone = (r) => (BACKEND.manual ? !!r.exportado_at : !!r.synced);
@@ -38,7 +39,7 @@
   const state = { lot: null, pos: null, posAt: 0, manualUnit: false, hold: null, preset: null, photo: null, watch: null,
     map: null, reach: null, mapMode: "dosis", editing: null, hibrido: null, photoJob: null, photoUrl: null, saving: false,
     typedAt: null, surcoSure: true, lengthSaidAt: 0,
-    tap: null, movedUnder: null, beforeEdit: null };
+    tap: null, movedUnder: null, beforeEdit: null, waiting: { left: 0, rejected: 0 } };
 
   // ------------------------------------------------------------------ helpers --
   function toast(text, kind) {
@@ -84,9 +85,7 @@
     document.documentElement.dataset.tema = claro ? "claro" : "oscuro";
     localSet("campo-tema", claro ? "claro" : "oscuro");
     const b = $("btn-tema"), label = claro ? "Pasar a fondo negro" : "Pasar a fondo blanco";
-    b.textContent = claro ? "☾" : "☀";
-    b.title = label;
-    b.setAttribute("aria-label", label);
+    b.textContent = `${claro ? "☾" : "☀"} ${label}`;
   }
 
   function setMapMode(mode) {
@@ -117,6 +116,17 @@
     else if (state.reach === false) { st = "nopc"; text = W.away; }
     el.dataset.state = st;
     el.textContent = text;
+    setEstado();
+  }
+
+  // The one thing the header says: what is still in the tablet, and above it what keeps it there. Green only when
+  // there is nothing left to do; the words say it too, never the colour alone.
+  function setEstado() {
+    const { left, rejected } = state.waiting, login = !$("view-login").hidden, expired = !$("btn-relogin").hidden && !login;
+    const net = !navigator.onLine ? "Sin señal" : state.reach === false && !expired ? "Sin conexión" : "";
+    $("es-red").textContent = expired ? "Iniciá sesión" : login ? "Sin sesión" : net;
+    $("es-envio").textContent = rejected ? `${rejected} a revisar` : left ? `${left} por enviar` : login ? "" : "Todo enviado";
+    $("es-punto").dataset.e = rejected || expired ? "mal" : left ? "espera" : net || login ? "" : "ok";
   }
 
   function reached(ok) {
@@ -135,6 +145,8 @@
     const el = $("pending");
     el.dataset.n = n;
     el.textContent = n ? `${n} sin enviar` + (rejected ? ` (${rejected} a revisar)` : "") : W.done;
+    state.waiting = { left: n, rejected };
+    setEstado();
     // File version: the button itself says how many are waiting.
     el.hidden = !!BACKEND.manual;
     if (BACKEND.manual) $("btn-sync").textContent = n ? `Enviar a la PC (${n})` : "Enviar a la PC";
@@ -182,6 +194,7 @@
     if (btn.hidden) toast(message || "Iniciá sesión para enviar los recuentos.", "error");
     btn.hidden = false;
     btn.dataset.message = message || "";
+    setEstado();
   }
 
   // The lot list, made for the field (like choosing a mission in a game): the lot you are standing in on top
@@ -209,8 +222,11 @@
     const here = rows.find((r) => r.inside);
     const aqui = $("aqui");
     aqui.hidden = !here;
-    if (here) aqui.replaceChildren(...briefing(here, "Estás acá"));
-    if (here) aqui.dataset.cultivo = here.l.cultivo;
+    if (here) {
+      aqui.replaceChildren(...briefing(here, "Estás acá"));
+      aqui.dataset.cultivo = here.l.cultivo;
+      drawHere(here);
+    }
     const filtro = state.lotFilter || "todos", vista = state.lotVista || "lista";
     document.querySelectorAll("#lotes-filtro [data-f]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.f === filtro)));
     document.querySelectorAll("#lotes-vista [data-v]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === vista)));
@@ -304,12 +320,30 @@
     return [head, el("div", "brief-name", l.nombre), el("div", "brief-meta", meta), bar, el("div", "brief-todo", todo), acts];
   }
 
+  // The lot you are in, drawn next to its name. Only there: it is where the opening lands.
+  function drawHere(row) {
+    const top = el("div", "brief-top"), text = el("div"), drawing = el("canvas", "brief-dibujo");
+    const name = $("aqui").querySelector(".brief-name");
+    name.before(top);
+    text.append(name, $("aqui").querySelector(".brief-meta"));
+    top.append(text, drawing);
+    drawing.setAttribute("aria-hidden", "true");
+    drawing.dataset.lote = row.l.id;
+    try {
+      APERTURA.thumb(drawing, row.downloaded);
+    } catch (err) {   // the list is worth more than its drawing
+      console.warn("The lot could not be drawn:", err);
+      drawing.remove();
+    }
+  }
+
   // A thin row: crop colour, name, state, distance. Tapping it opens the lot.
   function lotLine(row, withDistance) {
     const { l, downloaded, counted, status, metres } = row;
     const line = el(downloaded ? "button" : "div", "lot-line" + (downloaded ? "" : " is-off"));
     if (downloaded) { line.type = "button"; line.addEventListener("click", () => { location.hash = "lote-" + l.id; }); }
     line.dataset.cultivo = l.cultivo;
+    line.dataset.lote = l.id;
     const main = el("span", "ll-main");
     const stateText = status === "curso" ? `${counted}/${l.n_unidades} · en curso` : STATUS_TEXT[status].toLowerCase();
     main.append(el("span", "ll-name", l.nombre),
@@ -1713,6 +1747,7 @@
     $("view-lote").hidden = true;
     $("view-lotes").hidden = true;
     $("view-login").hidden = false;
+    setEstado();
     const err = $("login-error");
     err.textContent = message || "";
     err.hidden = !message;
@@ -1723,6 +1758,7 @@
 
   function leaveLogin() {
     $("view-login").hidden = true;
+    setEstado();
     route();
   }
 
@@ -1753,6 +1789,7 @@
     const who = await BACKEND.user();
     $("who").textContent = who || "";
     $("btn-logout").hidden = !who;
+    setEstado();
   }
 
   async function logout() {
@@ -1839,7 +1876,35 @@
       "Pasalo a la PC con el cable USB o subilo a OneDrive.");
   }
 
+  // ----------------------------------------------------------------- opening --
+  // The first time the app is opened in the day, also when Android had kept it open since yesterday (campo_apertura.js).
+  // `ready`: the list being drawn under it. Blocked storage could not remember the day: then never.
+  async function opening(ready) {
+    const lots = await DB.all("lotes"), today = localISO(new Date()).slice(0, 10);
+    const onList = $("view-login").hidden && !$("view-lotes").hidden && !location.hash && !$("lotes-q").value;
+    if (!APERTURA.due({ today, seen: localGet("campo-apertura", ""), visible: document.visibilityState === "visible", onList,
+      lots: lots.length, dark: document.documentElement.dataset.tema !== "claro",
+      still: window.matchMedia("(prefers-reduced-motion: reduce)").matches })) return;
+    localSet("campo-apertura", today);   // before it starts: the reload of an update does not play it again
+    if (localGet("campo-apertura", "") !== today) return;
+    let quick = null;
+    quickPosition().then((pos) => { quick = pos; }).catch((err) => console.warn("No quick position:", err));
+    APERTURA.play({ lots, ready, position: () => freshPos() || quick, distance: distanceText,
+      target: (id) => document.querySelector(`#aqui:not([hidden]) canvas[data-lote="${id}"]`) || document.querySelector(`#lotes .lot-line[data-lote="${id}"]`) });
+  }
+
+  // A position that comes at once, for the opening alone: it can be ten minutes old, so it never goes in state.pos, which
+  // chooses units and goes in the counts. Without the permission it does not ask: that is up to startGps.
+  async function quickPosition() {
+    if (!navigator.permissions || !("geolocation" in navigator)) return null;
+    if ((await navigator.permissions.query({ name: "geolocation" })).state !== "granted") return null;
+    return new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(
+      (p) => resolve({ lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy }), reject,
+      { enableHighAccuracy: false, maximumAge: 600000, timeout: 1500 }));
+  }
+
   // ----------------------------------------------------------------- routing --
+  // -> the promise of the list, when it is the list what it shows
   function route() {
     if (!$("view-login").hidden) return;   // the cloud version first needs a user
     if ($("donde").open) $("donde").close();
@@ -1848,8 +1913,9 @@
     $("view-lote").hidden = true;
     $("view-lotes").hidden = false;
     document.body.dataset.cultivo = "";
-    renderLots().catch((err) => toast("No se pudo leer la lista: " + err.message, "error"));
+    const drawn = renderLots().catch((err) => toast("No se pudo leer la lista: " + err.message, "error"));
     startGps();   // to put the closest lots first
+    return drawn;
   }
 
   // With the PC or the cloud in reach: bring new lots, then send what is waiting.
@@ -1921,6 +1987,9 @@
       if (state.preset === "otro") rememberSample();
     }));
     setTema(localGet("campo-tema", "oscuro"));
+    // The panel behind the state closes with what is touched in it, with anything touched outside, and with Escape.
+    document.addEventListener("click", (e) => { if (e.target.closest(".es-panel button") || !e.target.closest("#estado")) $("estado").open = false; });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("estado").open = false; });
     $("btn-tema").addEventListener("click", () => setTema(document.documentElement.dataset.tema === "claro" ? "oscuro" : "claro"));
     setMapMode(localGet("campo-mapa", "dosis"));
     document.querySelectorAll(".map-mode [data-modo]").forEach((b) => b.addEventListener("click", () => setMapMode(b.dataset.modo)));
@@ -1932,6 +2001,7 @@
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState !== "visible") return;
       wakeGps();
+      opening(Promise.resolve()).catch((err) => console.warn("No opening:", err));
       connect().catch(() => {});
     });
     window.addEventListener("hashchange", route);
@@ -1955,7 +2025,7 @@
     BACKEND.needsLogin().then(async (needs) => {
       await showUser();
       if (needs) { showLogin(); return; }
-      route();
+      opening(route()).catch((err) => console.warn("No opening:", err));
       await connect();
     }).catch((err) => toast("La recorrida no pudo arrancar: " + err.message, "error"));
   }

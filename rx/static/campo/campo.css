@@ -3,13 +3,30 @@
 /* Raleway ships old-style figures (3, 4, 5, 7, 9 drop below the line): lining and equal-width figures
    everywhere, so counts, pl/ha and % read level and line up while they change. */
 body.campo { font-size: 16px; font-variant-numeric: lining-nums tabular-nums; }
-/* flex, not the three columns of the PC's header (.topbar in rx.css): those cut the buttons off on a phone */
-.campo-bar { display: flex; min-height: 0; gap: 12px; padding: 8px 16px; position: sticky; top: 0; z-index: 1100; background: var(--fondo); }   /* above Leaflet's controls (1000) */
-.campo-bar .brand { font-size: 22px; gap: 8px; }
-/* the program's logo brings its own dark chip, so it reads on both backgrounds */
-.brand img.logo-sp { background: none; padding: 0; }
-.campo-bar button { font-size: 18px; padding: 8px 14px; }
-.net { margin-left: auto; font-size: 13px; padding: 4px 10px; border: 1px solid var(--linea); color: var(--tinta-suave); white-space: nowrap; }
+/* one row at any width, dark on both backgrounds as the logos need. Above Leaflet's controls (1000) */
+.campo-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 8px; height: 56px; padding: 0 14px;
+  position: sticky; top: 0; z-index: 1100; background: var(--negro-stine); color: var(--blanco); border-bottom: 1px solid var(--oscuro-linea); }
+.bar-stine { height: 27px; }
+.bar-sp { display: flex; align-items: center; height: 100%; }
+.bar-sp img { height: 40px; }
+/* what was sent, always in sight; touching it opens the rest */
+.bar-estado { justify-self: end; height: 100%; min-width: 0; }
+.bar-estado summary { display: flex; align-items: center; gap: 7px; height: 100%; min-width: 48px; list-style: none; cursor: pointer; font-size: 13px; line-height: 1.15; }
+.bar-estado summary::-webkit-details-marker { display: none; }
+.es-punto { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--sin-contar); }
+.es-punto[data-e="ok"] { background: var(--logro-texto-ok); }
+.es-punto[data-e="espera"] { background: var(--aviso); }
+.es-punto[data-e="mal"] { background: var(--coral); }
+.es-texto { display: flex; flex-direction: column; }
+.es-texto b { font-weight: 600; }
+.es-panel { position: absolute; top: 100%; right: 0; width: min(320px, 100vw); padding: 16px; display: flex; flex-direction: column; gap: 10px;
+  background: var(--fondo-elevado); color: var(--tinta); border: 1px solid var(--linea-control); }
+.es-panel p { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.es-panel p:empty { display: none; }
+.es-panel button { min-height: 52px; font-size: 20px; }
+@media (max-width: 400px) { .bar-sp img { height: 34px; } .bar-estado summary { font-size: 12px; gap: 5px; } }
+.solo-lector { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.net { font-size: 13px; padding: 4px 10px; border: 1px solid var(--linea); color: var(--tinta-suave); white-space: nowrap; }
 .net[data-state="online"] { border-color: var(--led); color: var(--tinta); }
 .net[data-state="offline"] { border-color: var(--coral); color: var(--tinta); }
 .net[data-state="nopc"] { border-color: var(--tinta-suave); color: var(--tinta); }
@@ -17,6 +34,15 @@ body.campo { font-size: 16px; font-variant-numeric: lining-nums tabular-nums; }
 .pending[data-n]:not([data-n="0"]) { color: var(--tinta); }
 .campo-toast { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 1100; width: min(560px, calc(100% - 32px)); margin: 0; background: var(--fondo-elevado); }
 .campo-reloj { margin: 8px 16px 0; }
+/* the opening, once a day (campo_apertura.js). Same level as the header and after it: over it, under the notice */
+.apertura { position: fixed; inset: 0; z-index: 1100; touch-action: none; color: var(--blanco); }
+.apertura[hidden] { display: none; }
+.apertura.se-va { opacity: 0; }   /* skipped: out of sight, still taking the second tap of a double one */
+.apertura canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.ap-texto { position: absolute; left: 20px; right: 20px; top: 78%; display: flex; flex-direction: column; align-items: center; gap: 4px;
+  text-align: center; font-size: 17px; font-weight: 600; opacity: 0; }
+.ap-nombre { font-family: var(--title); font-size: 46px; line-height: 1; text-transform: uppercase; overflow-wrap: anywhere; }
+.aterriza .brief-dibujo { visibility: hidden; }
 .campo-page { padding: 16px; }
 .mono { font-family: ui-monospace, monospace; word-break: break-all; }
 .code { font-family: var(--title); font-size: 34px; letter-spacing: 4px; color: var(--led); }
@@ -110,7 +136,6 @@ body[data-cultivo="maiz"] .maiz-only { display: grid; }
   .lote-head { grid-template-columns: auto minmax(0, 1fr); }
   .llegar { grid-column: 1 / -1; }
   .lote-progress { grid-column: 1 / -1; }
-  .campo-bar { flex-wrap: wrap; }
 }
 
 /* prescription legend under the map */
@@ -134,7 +159,7 @@ body[data-cultivo="maiz"] .maiz-only { display: grid; }
 .rec-list .rec-obs { font-size: 13px; color: var(--tinta); font-style: italic; margin-top: 2px; white-space: normal; }
 
 /* cloud version: who is logged in */
-.who { font-size: 12px; color: var(--tinta-suave); max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.who { font-size: 13px; color: var(--tinta-suave); overflow-wrap: anywhere; }
 
 /* ficha de la unidad: everything about the unit being counted, without scrolling */
 .ficha { display: flex; flex-direction: column; gap: 10px; background: var(--fondo-elevado); padding: 14px; margin-bottom: 14px; }
@@ -232,7 +257,6 @@ body[data-cultivo="maiz"] .field.maiz-only { display: flex; }
 .donde-btns { display: flex; flex-direction: column; gap: 10px; }
 .donde-btns button { min-height: 56px; font-size: 22px; }
 .hib-dot { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--blanco); flex: none; }
-.tema-btn { font-family: var(--body); min-width: 46px; }
 
 /* white background for full sun; the map keeps more of the satellite image */
 /* sun: the brand's light theme, with a line darker than its E7E6E6 so it does not vanish in direct sun */
@@ -317,6 +341,10 @@ html[data-tema="claro"] .key:active { color: var(--blanco); }
 .brief-dist { font-size: 18px; font-weight: 700; }
 .brief-name { font-family: var(--title); font-size: 28px; font-weight: 700; line-height: 1.05; text-transform: uppercase; }
 .brief-meta { font-size: 14px; color: var(--oscuro-tinta-suave); }
+/* the lot you are in: its drawing on the right, where the opening lands */
+.brief-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.brief-top > div { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.brief-dibujo { flex: none; width: 76px; height: 76px; }
 .brief-bar { display: flex; gap: 3px; height: 8px; margin-top: 4px; }
 .brief-bar i { display: block; background: var(--led-soja); }
 .brief[data-cultivo="maiz"] .brief-bar i { background: var(--led-maiz); }
@@ -325,7 +353,7 @@ html[data-tema="claro"] .key:active { color: var(--blanco); }
 .brief-acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
 .brief-acts > button { flex: 1 1 160px; min-height: 52px; font-size: 22px; background: var(--led-soja); border-color: var(--led-soja); color: var(--blanco); }
 .brief[data-cultivo="maiz"] .brief-acts > button { background: var(--led-maiz); border-color: var(--led-maiz); }
-.brief-acts .button { min-height: 52px; display: inline-flex; align-items: center; font-size: 15px; padding: 0 14px; }
+.brief-acts .button { color: var(--blanco); background: transparent; border-color: var(--oscuro-tinta-suave); min-height: 52px; display: inline-flex; align-items: center; font-size: 15px; padding: 0 14px; }
 .lotes-tools { display: flex; gap: 10px; flex-wrap: wrap; align-items: stretch; margin: 0 0 16px; }
 .lotes-tools input[type="search"] { flex: 1 1 220px; min-height: 48px; font-size: 17px; padding: 8px 12px; }
 .seg { display: flex; height: auto; background: none; border: 1px solid var(--linea); }
