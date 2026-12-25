@@ -84,7 +84,7 @@ body.campo { font-size: 16px; font-variant-numeric: lining-nums tabular-nums; }
 .map-mode button + button:not([hidden]) { border-left: 1px solid var(--oscuro-linea); }
 /* Small text on a crop-coloured fill: brand black on the green, white on the maize blue (colores.sobre). */
 .map-mode button[aria-pressed="true"] { background: var(--led); color: var(--sobre-led); }
-.map-btns { top: 96px; right: 10px; display: flex; flex-direction: column; gap: 6px; }
+.map-btns { top: 106px; right: 10px; display: flex; flex-direction: column; gap: 6px; }
 .map-btns button { width: 44px; height: 44px; padding: 0; display: flex; align-items: center; justify-content: center;
   background: var(--negro-stine); border: 1px solid var(--oscuro-linea); border-radius: 0; box-shadow: none; }
 .map-btns svg { width: 22px; height: 22px; fill: none; stroke: var(--blanco); stroke-width: 2; stroke-linecap: square; }
@@ -167,7 +167,9 @@ body[data-cultivo="maiz"] .maiz-only { display: grid; }
 .ficha-title { display: flex; flex-direction: column; min-width: 0; }
 .u-name { font-family: var(--title); font-weight: 700; font-size: 32px; line-height: 1; letter-spacing: .5px; }
 .u-sub { font-size: 13px; color: var(--tinta-suave); }
-.u-pick { max-width: 46%; font-size: 15px !important; padding: 8px !important; }
+.u-pick { position: relative; flex: none; display: flex; align-items: center; min-height: 44px; padding: 0 16px; font-size: 17px; }
+.u-pick select { position: absolute; inset: -1px; width: calc(100% + 2px); height: calc(100% + 2px); max-width: none; padding: 0; opacity: 0; cursor: pointer; font-size: 16px; }
+.u-pick:focus-within { outline: 2px solid var(--tinta); outline-offset: 2px; }
 .ficha .where { margin: 0; padding: 8px 10px; font-size: 14px; }
 .u-reps { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-height: 28px; }
 .rep { font-size: 13px; padding: 4px 8px; border: 1px solid var(--led); background: color-mix(in srgb, var(--led) 18%, transparent); }
@@ -270,9 +272,8 @@ html[data-tema="claro"] .key:active { color: var(--blanco); }
 
 /* ---- status bar (HUD) on top of the map: the lot at a glance, like a game's top bar ---------------------- */
 .hud { display: flex; gap: 2px; background: var(--negro-stine); border: 1px solid var(--oscuro-linea); border-bottom: 0; }
-.hud-cell { flex: 1 1 0; min-width: 0; padding: 6px 10px; display: flex; flex-direction: column; gap: 1px; color: var(--blanco); }
-.hud-wide { flex-grow: 1.4; }
-.hud-k { font-size: 12px; font-weight: 600; color: var(--oscuro-tinta-suave); text-transform: uppercase; letter-spacing: .5px; }
+.hud-cell { flex: 1 1 auto; min-width: 0; padding: 6px 10px; display: flex; flex-direction: column; gap: 1px; color: var(--blanco); }
+.hud-k { font-size: 12px; font-weight: 600; color: var(--oscuro-tinta-suave); text-transform: uppercase; letter-spacing: .5px; white-space: nowrap; }
 .hud-cell b { font-size: 19px; font-weight: 700; line-height: 1.1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hud .bar { margin-top: 3px; }
 .hud .gps { font-size: 19px; color: var(--verde-stine-brillo); }
@@ -284,6 +285,7 @@ html[data-tema="claro"] .key:active { color: var(--blanco); }
   text-transform: none; letter-spacing: 0; font-family: var(--body); box-shadow: none; }
 .next-dir { flex: none; width: 34px; height: 34px; display: flex; align-items: center; justify-content: center; font-size: 28px;
   font-weight: 700; color: var(--led); transition: transform .3s; }
+body[data-cultivo="maiz"] .next-dir { color: var(--azul-maiz-claro); }   /* the maize blue is 2,5:1 on this black */
 .next-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .next-txt b { font-size: 17px; font-weight: 700; }
 .next-txt span:last-child { font-size: 13px; color: var(--oscuro-tinta-suave); }
@@ -331,7 +333,6 @@ html[data-tema="claro"] .key:active { color: var(--blanco); }
   .ficha #result { flex-direction: row; }
   .hud-cell { padding: 5px 8px; }
 }
-
 /* ---- lot list: briefing of the lot you are in, Lista | Mapa, search + filter, thin rows -------------------- */
 .brief { display: flex; flex-direction: column; gap: 6px; margin: 0 0 14px; padding: 14px 16px; background: var(--negro-stine); color: var(--blanco);
   border: 1px solid var(--oscuro-linea); border-left: 6px solid var(--led-soja); }
@@ -341,6 +342,7 @@ html[data-tema="claro"] .key:active { color: var(--blanco); }
 .brief-dist { font-size: 18px; font-weight: 700; }
 .brief-name { font-family: var(--title); font-size: 28px; font-weight: 700; line-height: 1.05; text-transform: uppercase; }
 .brief-meta { font-size: 14px; color: var(--oscuro-tinta-suave); }
+.brief-meta span { white-space: nowrap; }
 /* the lot you are in: its drawing on the right, where the opening lands */
 .brief-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .brief-top > div { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -370,11 +372,14 @@ html[data-tema="claro"] .key:active { color: var(--blanco); }
 .lot-line.is-off { opacity: .6; }
 .lot-line[data-st="nuevo"] .ll-name { font-weight: 600; }
 .ll-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.ll-name { font-size: 17px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ll-sub { font-size: 13px; color: var(--tinta-suave); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* whole, in two lines if it needs them: the lot number is at the end, and cut it made two lots read the same */
+.ll-name { font-size: 17px; line-height: 1.2; font-weight: 700; overflow-wrap: anywhere; }
+.ll-sub { display: flex; font-size: 13px; color: var(--tinta-suave); white-space: pre; }
+.ll-prod { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ll-st { flex: none; }
 .lot-line[data-st="curso"] .ll-sub { color: var(--tinta); }
 .ll-tag { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px; padding: 3px 7px; background: var(--led-soja); color: var(--sobre-led-soja); }
-.ll-dist { flex: none; min-width: 64px; text-align: right; font-size: 18px; font-weight: 700; white-space: nowrap; }
+.ll-dist { flex: none; min-width: 60px; text-align: right; font-size: 18px; font-weight: 700; white-space: nowrap; }
 .lotes-mapa { position: relative; }
 #lotes-mapa { height: 60vh; min-height: 380px; background: var(--fondo); }
 #lotes-mapa .leaflet-tile-pane { filter: brightness(.55) saturate(.6); }
@@ -387,3 +392,21 @@ html[data-tema="claro"] .key:active { color: var(--blanco); }
 .map-regiones button { min-height: 44px; padding: 0 12px; font-family: var(--body); font-size: 14px; font-weight: 700; text-transform: none;
   letter-spacing: 0; background: var(--negro-stine); color: var(--oscuro-tinta-suave); border: 1px solid var(--oscuro-linea); margin: 0 -1px -1px 0; border-radius: 0; box-shadow: none; }
 .map-regiones button[aria-pressed="true"] { background: var(--led-soja); border-color: var(--led-soja); color: var(--sobre-led-soja); }
+
+/* ---- last on purpose: these win over the rules above ---- */
+@media (max-width: 480px) {
+  .hud-cell { padding: 5px 6px; }
+  .hud .hud-k { letter-spacing: 0; }
+  .hud-cell b, .hud .gps { font-size: 17px; }
+  .hud .gps { letter-spacing: -.2px; }
+  .brief-acts > button { flex-basis: 100%; }
+  .brief-acts .button { flex: 1; justify-content: center; }
+}
+/* 44 px, what a finger hits: everything touched inside a lot */
+.lote-head button, .llegar .button, .tab, .backup-row button, .rec-list button { min-height: 44px; }
+.llegar .button { display: inline-flex; align-items: center; }
+.legend summary, .mas summary { min-height: 44px; box-sizing: border-box; line-height: 24px; padding: 10px 0; }
+.surco-field input, .mas input, .mas select, .av-cell { height: 44px; }
+#cmap .leaflet-control-zoom a, #lotes-mapa .leaflet-control-zoom a { height: 44px; line-height: 44px; }
+/* the credits, opened to be read, are never under the colour strip */
+.map-frame:has(.leaflet-control-attribution:hover) .map-scale { visibility: hidden; }

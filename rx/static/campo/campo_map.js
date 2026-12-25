@@ -361,7 +361,10 @@
       // counted units get a solid white edge in both colourings
       const style = { fillColor: fill, fillOpacity, color: n ? WHITE : (check ? WHITE : fill), weight: n ? 3 : 1.5,
         dashArray: check && !n ? "4 3" : null, opacity: 1 };
-      if (view.selected === u.id) Object.assign(style, { color: SELECTED, weight: 5, dashArray: null });
+      // A check is one hexagon: a thick edge finds it. An ambiente is many patches all over the lot, and that same edge
+      // buried the map and your own blue dot: there the fill says it, with a thin edge.
+      if (view.selected === u.id) Object.assign(style, check ? { color: SELECTED, weight: 5, dashArray: null }
+        : { color: SELECTED, weight: 1.5, fillOpacity: Math.max(fillOpacity, 0.7) });
       return style;
     }
 

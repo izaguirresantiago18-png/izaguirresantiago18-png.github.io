@@ -6,7 +6,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#000000">
+<!-- the phone paints its own bar (clock, battery) with this: the header's colour, so they read as one piece -->
+<meta name="theme-color" content="#231F20">
 <title>Semilla Plantada</title>
 <script>try { var tema = localStorage.getItem("campo-tema"); if (tema) document.documentElement.dataset.tema = tema; } catch (e) {}</script>
 <script>
@@ -14,7 +15,7 @@
 // (30/11: the theme button showed, the map colours did nothing): ask the worker which version it is and, if
 // it is another one, get the new worker and reload once. Without a worker the code came from the network.
 (function () {
-  var WANT = "21fffd927f36", KEY = "campo-recarga-" + WANT, sw = navigator.serviceWorker;
+  var WANT = "2b7cc900f14b", KEY = "campo-recarga-" + WANT, sw = navigator.serviceWorker;
   if (!sw || !sw.controller || !window.MessageChannel) return;
   function ask(worker) {
     return new Promise(function (resolve) {
@@ -122,7 +123,7 @@
       <div class="brief brief-map" id="lotes-mapa-card" hidden></div>
     </div>
     <p class="hint" id="lotes-info"></p>
-    <p class="hint app-version">Versión 21fffd</p>
+    <p class="hint app-version">Versión 2b7cc9</p>
   </section>
 
   <section id="view-lote" hidden>
@@ -137,9 +138,9 @@
     <div class="campo-split">
       <div class="map-col">
         <div class="hud" aria-label="Estado del lote">
-          <div class="hud-cell hud-wide"><span class="hud-k">Unidades</span><b id="lote-avance">—</b><div class="bar"><i id="lote-bar"></i></div></div>
-          <div class="hud-cell"><span class="hud-k">Recuentos</span><b id="hud-recs">0</b></div>
-          <div class="hud-cell"><span class="hud-k">Logro medio</span><b id="hud-logro">—</b></div>
+          <div class="hud-cell hud-wide"><span class="hud-k">Repeticiones</span><b id="lote-avance">—</b><div class="bar"><i id="lote-bar"></i></div></div>
+          <div class="hud-cell"><span class="hud-k">Unidades</span><b id="hud-unidades">—</b></div>
+          <div class="hud-cell"><span class="hud-k">Logro</span><b id="hud-logro">—</b></div>
           <div class="hud-cell"><span class="hud-k">GPS</span><b class="gps" id="gps">…</b></div>
         </div>
         <div class="map-frame">
@@ -175,7 +176,9 @@
               <span class="u-name" id="u-name">Elegí dónde contar</span>
               <span class="u-sub" id="f-unidad-info"></span>
             </div>
-            <select id="f-unidad" class="u-pick" aria-label="Elegir o cambiar la unidad" required></select>
+            <!-- the name is already in big letters: the list opens from a button instead of repeating it cut short -->
+            <div class="u-pick button secondary"><span id="u-pick-t" aria-hidden="true">Elegir</span>
+              <select id="f-unidad" aria-label="Elegir o cambiar la unidad" required></select></div>
           </div>
           <div class="where" id="where" data-state="none">Esperando GPS…</div>
           <section class="paso" id="paso-surco" aria-labelledby="paso-surco-t" hidden>
@@ -255,6 +258,7 @@
           <div id="pane-avance" role="tabpanel" aria-labelledby="tab-avance">
             <p class="hint">Cada casilla es un hexágono: más lleno, más repeticiones. Tocala para contar ahí.</p>
             <div class="avance" id="avance"></div>
+            <p class="hint" id="av-otros" hidden></p>
           </div>
           <div id="pane-recs" role="tabpanel" aria-labelledby="tab-recs" hidden>
             <ul class="list rec-list" id="rec-list"></ul>
@@ -281,7 +285,7 @@
 <script>window.CAMPO = {
   backend: {"anonKey": "sb_publishable_I8HZTXeDp6CsHunMeThAig_gbRfJdHW", "campana": "26-27", "kind": "nube", "url": "https://uvqmghntoklecpacjygx.supabase.co"},
   api: "/campo/api/lotes", post: "/campo/api/recuentos",
-  sw: "/campo/sw.js", scope: "/campo/", version: "21fffd927f36",
+  sw: "/campo/sw.js", scope: "/campo/", version: "2b7cc900f14b",
   syncTag: "recuentos"
 };</script>
 <script src="/rx/static/vendor/leaflet.js"></script>

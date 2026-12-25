@@ -279,7 +279,8 @@
     const pin = downloaded ? window.CampoMap.place(downloaded) : null;
     const metres = pin && pos ? metresBetween(pos, pin) : null;
     const inside = !!(downloaded && pos && downloaded.contorno && window.CampoMap.contains(downloaded.contorno, pos.lat, pos.lon));
-    return { l, downloaded, counted, total, status, metres, inside, pin, short, missing };
+    const goal = downloaded ? REPS * downloaded.unidades.length : 0;
+    return { l, downloaded, counted, total, status, metres, inside, pin, short, missing, goal };
   }
 
   const STATUS_TEXT = { sinbajar: "Sin bajar", nuevo: "Sin empezar", curso: "En curso", completo: "Completo" };
@@ -298,26 +299,26 @@
 
   // The briefing of one lot: what it is, how far along, what is missing, and its three actions.
   function briefing(row, kicker) {
-    const { l, downloaded, counted, total, status, short, missing, metres } = row;
+    const { l, downloaded, total, status, short, missing, metres, goal } = row;
     const doses = downloaded ? [...new Set(downloaded.unidades.map((u) => u.densidad))].sort((a, b) => a - b) : [];
     const head = el("div", "brief-head");
     head.append(el("span", "hud-k", kicker), el("span", "brief-dist", kicker === "Estás acá" ? "" : distanceText(metres)));
-    const meta = `${productName(l.material, l.cultivo, l.producto)} · ${l.cultivo === "maiz" ? "maíz" : "soja"}` +
-      (doses.length ? ` · ${kilo(doses[0])}${doses.length > 1 ? "-" + kilo(doses[doses.length - 1]) : ""} ${downloaded.dens_unidad}` : "");
+    const meta = el("div", "brief-meta", `${productName(l.material, l.cultivo, l.producto)} · ${l.cultivo === "maiz" ? "maíz" : "soja"}`);
+    if (doses.length) meta.append(" · ", el("span", "", `${kilo(doses[0])}${doses.length > 1 ? "-" + kilo(doses[doses.length - 1]) : ""} ${downloaded.dens_unidad}`));
     const bar = el("div", "brief-bar");
-    const n = l.n_unidades || 1;
-    bar.append(Object.assign(el("i"), { style: `flex:${counted}` }), Object.assign(el("i", "off"), { style: `flex:${n - counted}` }));
+    // In repetitions, the work itself: with one count in 14 of 15 units the bar was almost full at 57 % (25/12).
+    bar.append(Object.assign(el("i"), { style: `flex:${goal - missing}` }), Object.assign(el("i", "off"), { style: `flex:${goal ? missing : 1}` }));
     const todo = status === "sinbajar" ? `Abrí la recorrida con conexión a ${W.where} para bajarlo.`
       : status === "completo" ? `Completo · ${total} recuentos`
         : status === "nuevo" ? `Sin empezar · ${l.n_unidades} unidades, ${window.CampoMap.REPS_TARGET} repeticiones en cada una`
         : short.length === 1 ? `Falta ${short[0].nombre} · ${missing} repetici${missing === 1 ? "ón" : "ones"}`
-          : `${counted} de ${l.n_unidades} unidades · faltan ${missing} repeticiones en ${short.length} unidades`;
+          : `${goal - missing} de ${goal} repeticiones · faltan ${missing} en ${short.length} unidades`;
     const acts = el("div", "brief-acts");
     if (downloaded) {
       acts.appendChild(button(status === "completo" ? "Ver" : "Contar", () => { location.hash = "lote-" + l.id; }));
       addRouteLinks(acts, downloaded);
     }
-    return [head, el("div", "brief-name", l.nombre), el("div", "brief-meta", meta), bar, el("div", "brief-todo", todo), acts];
+    return [head, el("div", "brief-name", l.nombre), meta, bar, el("div", "brief-todo", todo), acts];
   }
 
   // The lot you are in, drawn next to its name. Only there: it is where the opening lands.
@@ -339,15 +340,16 @@
 
   // A thin row: crop colour, name, state, distance. Tapping it opens the lot.
   function lotLine(row, withDistance) {
-    const { l, downloaded, counted, status, metres } = row;
+    const { l, downloaded, status, metres, goal, missing } = row;
     const line = el(downloaded ? "button" : "div", "lot-line" + (downloaded ? "" : " is-off"));
     if (downloaded) { line.type = "button"; line.addEventListener("click", () => { location.hash = "lote-" + l.id; }); }
     line.dataset.cultivo = l.cultivo;
     line.dataset.lote = l.id;
     const main = el("span", "ll-main");
-    const stateText = status === "curso" ? `${counted}/${l.n_unidades} · en curso` : STATUS_TEXT[status].toLowerCase();
-    main.append(el("span", "ll-name", l.nombre),
-      el("span", "ll-sub", `${productName(l.material, l.cultivo, l.producto)} · ${stateText}`));
+    const stateText = status === "curso" ? `${goal - missing}/${goal} repeticiones` : STATUS_TEXT[status].toLowerCase();
+    const sub = el("span", "ll-sub");   // a lot with four hybrids cuts their names, never its state
+    sub.append(el("span", "ll-prod", productName(l.material, l.cultivo, l.producto)), el("span", "ll-st", ` · ${stateText}`));
+    main.append(el("span", "ll-name", l.nombre), sub);
     line.append(main);
     if (status === "completo") line.append(el("span", "ll-tag", "Completo"));
     line.append(el("span", "ll-dist", withDistance ? distanceText(metres) : ""));
@@ -796,6 +798,18 @@
     return counts;
   }
 
+  // Counts of the lot this tablet knows about but does not have: taken with another one, or before a reinstall.
+  function elsewhereIn(recs, counts) {
+    const mine = {};
+    recs.forEach((r) => (mine[r.unidad_id] = (mine[r.unidad_id] || 0) + 1));
+    return Object.keys(counts).reduce((a, id) => a + Math.max(0, counts[id] - (mine[id] || 0)), 0);
+  }
+
+  function otherCounts(n) {
+    return n === 1 ? "Hay 1 recuento cargado desde otro equipo: su detalle está en la PC."
+      : `Hay ${n} recuentos cargados desde otro equipo: su detalle está en la PC.`;
+  }
+
   const AMB_ORDER = ["Alta", "Media", "Baja"];
 
   // Avance: the checks in a table, one row per density of the Rx and one column per ambiente (Alta, Media,
@@ -834,11 +848,21 @@
       div.append(label(title, sub), cells);
       box.appendChild(div);
     };
-    const share = (units) => { const l = logro(units, recs); return l == null ? "sin recuentos" : `${Math.round(100 * l)} % del objetivo`; };
+    // The boxes count every tablet's repetitions; the plants are known only for the ones counted here.
+    const none = (units) => {
+      const n = units.reduce((a, u) => a + (counts[u.id] || 0), 0);
+      return !n ? "sin recuentos" : n === 1 ? "1 recuento" : `${n} recuentos`;
+    };
+    const share = (units) => { const l = logro(units, recs); return l == null ? none(units) : `${Math.round(100 * l)} % del objetivo`; };
     const doseSub = (units, d) => {
       const l = logro(units, recs);
-      return l == null ? "sin recuentos" : `${nf0.format(l * d)} · ${pct(l, 1)}`;
+      return l == null ? none(units) : `${nf0.format(l * d)} · ${pct(l, 1)}`;
     };
+    const others = elsewhereIn(recs, counts);
+    $("av-otros").hidden = !others;
+    $("av-otros").textContent = !others ? "" : recs.length
+      ? `Los porcentajes salen solo de lo contado con este equipo (${recs.length}). ${otherCounts(others)}`
+      : otherCounts(others);
     const checks = lot.unidades.filter((u) => u.tipo === "check").sort((a, b) => a.nombre.localeCompare(b.nombre));
     const doses = [...new Set(checks.map((u) => u.densidad))].sort((a, b) => a - b);
     const cols = AMB_ORDER.filter((a) => checks.some((u) => amb.get(u.id) === a));
@@ -882,6 +906,7 @@
     const lot = state.lot, u = selectedUnit();
     const reps = $("u-reps");
     reps.innerHTML = "";
+    $("u-pick-t").textContent = u ? "Cambiar" : "Elegir";
     if (!lot || !u) {
       $("u-name").textContent = "Elegí dónde contar";
       $("f-unidad-info").textContent = "Pará en el hexágono o tocalo en el mapa";
@@ -981,17 +1006,18 @@
     state.recs = recs;
     const counts = await countsByUnit(lot);
     state.counts = counts;
-    const done = lot.unidades.filter((u) => counts[u.id]).length;
-    $("lote-avance").textContent = `${done} de ${lot.unidades.length}`;
-    $("lote-avance").title = `${done} de ${lot.unidades.length} unidades con recuento`;
-    $("lote-bar").style.width = (100 * done / lot.unidades.length) + "%";
+    const begun = lot.unidades.filter((u) => counts[u.id]).length, goal = REPS * lot.unidades.length;
+    const reps = lot.unidades.reduce((a, u) => a + Math.min(counts[u.id] || 0, REPS), 0);   // past the target adds nothing
+    $("lote-avance").textContent = `${reps} de ${goal}`;
+    $("lote-bar").style.width = (100 * reps / goal) + "%";
+    $("hud-unidades").textContent = `${begun}/${lot.unidades.length}`;
+    $("hud-unidades").title = `${begun} de ${lot.unidades.length} unidades con recuento`;
     const means = {};
     lot.unidades.forEach((u) => {
       const m = stand(recs.filter((r) => r.unidad_id === u.id));
       if (m != null) means[u.id] = m;
     });
     state.means = means;   // the "recuento" legend classes come from these
-    $("hud-recs").textContent = nf0.format(Object.values(counts).reduce((a, b) => a + b, 0));
     const overall = logro(lot.unidades, recs);
     $("hud-logro").textContent = overall == null ? "—" : Math.round(100 * overall) + " %";
     renderNext();
@@ -1002,7 +1028,9 @@
     renderAvance(lot, recs, counts);
     renderUnitCard();
     const ul = $("rec-list");
-    ul.innerHTML = recs.length ? "" : '<li class="hint">Todavía no hay recuentos en este lote.</li>';
+    const others = elsewhereIn(recs, counts);
+    ul.replaceChildren();
+    if (others || !recs.length) ul.appendChild(el("li", "hint", others ? otherCounts(others) : "Todavía no hay recuentos en este lote."));
     recs.forEach((r) => {
       const li = document.createElement("li");
       const obj = r.densidad ? Math.round(100 * r.pl_ha / r.densidad) + " %" : "—";
