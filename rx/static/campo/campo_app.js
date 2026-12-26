@@ -18,7 +18,7 @@
   const $ = (id) => document.getElementById(id);
   const { countsFile, download } = window.CampoExport;
   const {
-    LIMITS, GPS_BOX, MIN_TOMADO, MIN_N_FIRME, uuid4, localISO, when, plantsPerHa, kilo,
+    LIMITS, GPS_BOX, MIN_TOMADO, MIN_N_FIRME, uuid4, localISO, when, plantsPerHa, expectedCount, kilo,
     metresBetween, bearing, fold, cropOf, presetsOf, presetOf, defaultPreset, milesimaM, presetMetros,
     chipLabel, byTime, stand, standCv, logro, sameSpot, GOOD_GPS_M, elsewhere, parseSpacing, lotSpacing, pct, inRange, isOdd,
     regionLabel, productName,
@@ -86,6 +86,7 @@
     localSet("campo-tema", claro ? "claro" : "oscuro");
     const b = $("btn-tema"), label = claro ? "Pasar a fondo negro" : "Pasar a fondo blanco";
     b.textContent = `${claro ? "☾" : "☀"} ${label}`;
+    drawCount();   // a canvas does not follow the background by itself
   }
 
   function setMapMode(mode) {
@@ -321,7 +322,7 @@
     return [head, el("div", "brief-name", l.nombre), meta, bar, el("div", "brief-todo", todo), acts];
   }
 
-  // The lot you are in, drawn next to its name. Only there: it is where the opening lands.
+  // The lot you are in, drawn next to its name.
   function drawHere(row) {
     const top = el("div", "brief-top"), text = el("div"), drawing = el("canvas", "brief-dibujo");
     const name = $("aqui").querySelector(".brief-name");
@@ -329,7 +330,6 @@
     text.append(name, $("aqui").querySelector(".brief-meta"));
     top.append(text, drawing);
     drawing.setAttribute("aria-hidden", "true");
-    drawing.dataset.lote = row.l.id;
     try {
       APERTURA.thumb(drawing, row.downloaded);
     } catch (err) {   // the list is worth more than its drawing
@@ -344,7 +344,6 @@
     const line = el(downloaded ? "button" : "div", "lot-line" + (downloaded ? "" : " is-off"));
     if (downloaded) { line.type = "button"; line.addEventListener("click", () => { location.hash = "lote-" + l.id; }); }
     line.dataset.cultivo = l.cultivo;
-    line.dataset.lote = l.id;
     const main = el("span", "ll-main");
     const stateText = status === "curso" ? `${goal - missing}/${goal} repeticiones` : STATUS_TEXT[status].toLowerCase();
     const sub = el("span", "ll-sub");   // a lot with four hybrids cuts their names, never its state
@@ -959,7 +958,6 @@
     const add = (tag, text) => { const e = document.createElement(tag); e.textContent = text; box.appendChild(e); return e; };
     if (needsSpacing(selectedUnit())) {   // 1/1000 ha of maize is as long as the spacing says
       add("span", "Primero, a cuánto están los surcos");
-      $("dock-muestra").textContent = "Falta la distancia entre surcos";
       return;
     }
     if (!(surcos > 0 && metros > 0)) { add("span", "Elegí cuánto vas a contar"); return; }
@@ -970,9 +968,6 @@
     const area = surcos * metros * surco;
     if (area > 0) add("small", `= ${nf1.format(area)} m² a ${String(surco).replace(".", ",")} m entre surcos`
       + ` · cada planta vale ${nf0.format(10000 / area)} pl/ha`);   // the sample's resolution (B9)
-    // the same, one line, next to the keypad (portrait): what to count without scrolling up to step 1
-    $("dock-muestra").textContent = surcos > 0 && metros > 0
-      ? `En ${String(metros).replace(".", ",")} m de ${surcos} surco${surcos === 1 ? "" : "s"} · ${String(surco).replace(".", ",")} m entre surcos` : "";
     const est = $("f-estadio").value;
     $("mas-sum").textContent = "Estadio, dobles y fallas (opcional)" + (est ? ` · ${est}` : "");
   }
@@ -1322,11 +1317,41 @@
     }
     updateMuestra();
     renderSurcoAsk(u);
-    const pl = needsSpacing(u) ? null : plantsPerHa(Number($("f-contadas").value), Number($("f-surcos").value),
-      Number($("f-metros").value), Number($("f-surco").value));
-    const typed = $("f-contadas").value !== "";
-    $("r-plha").textContent = typed && pl != null ? nf0.format(pl) : "—";
-    $("r-obj").textContent = typed && pl != null && u ? Math.round(100 * pl / u.densidad) + " %" : "—";
+    drawCount();
+  }
+
+  // What the number typed makes, before it is saved: the row with its plants against the ones the Rx asks for, the pl/ha
+  // and the dial of its logro. One count, not the unit: the mean and how many are missing are under the keypad.
+  function drawCount() {
+    const lot = state.lot;
+    if (!lot) return;
+    const u = selectedUnit(), unknown = needsSpacing(u), typed = numberTyped(), counted = Number($("f-contadas").value);
+    const sample = ["f-surcos", "f-metros", "f-surco"].map((id) => Number($(id).value));
+    const pl = typed && !unknown ? plantsPerHa(counted, ...sample) : null;
+    const expected = u && !unknown ? expectedCount(u.densidad, ...sample) : null;
+    const share = pl != null && expected ? pl / u.densidad : null;
+    const odd = share > 1 && isOdd(pl, u.densidad);   // too few is every number while its first digit is typed
+    $("r-plha").textContent = pl != null ? nf0.format(pl) : "—";
+    $("r-obj").textContent = share != null ? Math.round(100 * share) + " %" : "—";
+    $("r-arc").setAttribute("stroke-dasharray", `${100 * Math.min(1, share || 0)} 200`);
+    $("r-arc").style.stroke = odd ? "" : window.CampoMap.logroColour(share);
+    $("dock-muestra").textContent = sampleText(sample, { unknown, expected, seeds: /^sem/.test(lot.dens_unidad), odd: odd && { share, counted } });
+    $("dock-muestra").classList.toggle("is-odd", odd);
+    try {
+      window.CampoSurco.row($("surco-dib"), { crop: cropOf(lot), counted, expected, odd });
+    } catch (err) {   // the count is worth more than its drawing
+      console.warn("The row could not be drawn:", err);
+    }
+  }
+
+  // The line under the row: what to count and what the Rx asks for there, next to the keypad. A number nobody expects
+  // takes its place while it can still be corrected; saving asks again (believes).
+  function sampleText([surcos, metros, surco], { unknown, expected, seeds, odd }) {
+    if (unknown) return "Falta la distancia entre surcos";
+    if (!(surcos > 0 && metros > 0)) return "";
+    if (odd) return `Son ${nf1.format(odd.share)} veces lo que pide la Rx (${nf0.format(expected)}). ¿Contaste ${odd.counted}?`;
+    return `En ${String(metros).replace(".", ",")} m de ${surcos} surco${surcos === 1 ? "" : "s"} · ${String(surco).replace(".", ",")} m entre surcos` +
+      (expected ? ` · la Rx pide ${nf0.format(expected)} ${seeds ? "semillas" : "plantas"}` : "");
   }
 
   // Making a photo smaller takes a moment on a slow tablet. Saving waits for it (state.photoJob); a photo whose
@@ -1917,8 +1942,7 @@
     if (localGet("campo-apertura", "") !== today) return;
     let quick = null;
     quickPosition().then((pos) => { quick = pos; }).catch((err) => console.warn("No quick position:", err));
-    APERTURA.play({ lots, ready, position: () => freshPos() || quick, distance: distanceText,
-      target: (id) => document.querySelector(`#aqui:not([hidden]) canvas[data-lote="${id}"]`) || document.querySelector(`#lotes .lot-line[data-lote="${id}"]`) });
+    APERTURA.play({ lots, ready, position: () => freshPos() || quick, distance: distanceText });
   }
 
   // A position that comes at once, for the opening alone: it can be ten minutes old, so it never goes in state.pos, which
@@ -1989,6 +2013,7 @@
     $("btn-fit").addEventListener("click", () => state.map && state.map.fit());
     $("form").addEventListener("submit", (e) => save(e).catch((err) => formError(err.message)));
     $("form").addEventListener("input", compute);
+    if (window.ResizeObserver) new ResizeObserver(drawCount).observe($("surco-dib"));   // the tablet was turned
     document.addEventListener("click", dropSecondTap, true);
     // Big on-screen keypad for the count (the field never opens Android's keyboard); a PC keyboard works too.
     document.querySelectorAll("#keypad .key").forEach((b) => b.addEventListener("click", () => onKey(b.dataset.k)));

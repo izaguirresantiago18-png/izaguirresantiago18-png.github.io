@@ -15,7 +15,7 @@
 // (30/11: the theme button showed, the map colours did nothing): ask the worker which version it is and, if
 // it is another one, get the new worker and reload once. Without a worker the code came from the network.
 (function () {
-  var WANT = "2b7cc900f14b", KEY = "campo-recarga-" + WANT, sw = navigator.serviceWorker;
+  var WANT = "5f07df08ad05", KEY = "campo-recarga-" + WANT, sw = navigator.serviceWorker;
   if (!sw || !sw.controller || !window.MessageChannel) return;
   function ask(worker) {
     return new Promise(function (resolve) {
@@ -83,6 +83,7 @@
      list does not say, so a screen reader goes straight to the list -->
 <div class="apertura" id="apertura" aria-hidden="true" hidden>
   <canvas></canvas>
+  <img class="ap-logo" src="/rx/static/logo_semilla_plantada.png" alt="">
   <div class="ap-texto"><span class="ap-antes"></span><b class="ap-nombre"></b><span class="ap-despues" data-campana="campaña 26/27"></span></div>
 </div>
 <p class="msg msg-warning campo-toast" id="toast" role="alert" hidden></p>
@@ -123,7 +124,7 @@
       <div class="brief brief-map" id="lotes-mapa-card" hidden></div>
     </div>
     <p class="hint" id="lotes-info"></p>
-    <p class="hint app-version">Versión 2b7cc9</p>
+    <p class="hint app-version">Versión 5f07df</p>
   </section>
 
   <section id="view-lote" hidden>
@@ -207,15 +208,19 @@
           </section>
           <section class="paso" aria-labelledby="paso-3">
             <h3 class="paso-t" id="paso-3"><span class="paso-n">3</span>Plantas contadas</h3>
+            <canvas class="surco-dib" id="surco-dib" aria-hidden="true"></canvas>
+            <p class="dock-muestra" id="dock-muestra" role="status"></p>
             <div class="count-row">
               <div class="count-box">
                 <input id="f-contadas" class="big-input" type="text" inputmode="none" autocomplete="off" maxlength="4" placeholder="0" aria-labelledby="paso-3" required>
               </div>
               <div class="result" id="result" aria-live="polite">
                 <div><span class="num-big" id="r-plha">—</span> <span class="hint">pl/ha</span></div>
-                <div><span class="num-big" id="r-obj">—</span> <span class="hint" id="r-obj-label">del objetivo</span></div>
+                <div class="medidor">
+                  <div class="med-arco"><svg viewBox="0 0 86 48" aria-hidden="true"><path class="med-borde" d="M8 43a35 35 0 0 1 70 0"/><path class="med-fondo" d="M8 43a35 35 0 0 1 70 0"/><path class="med-valor" id="r-arc" d="M8 43a35 35 0 0 1 70 0" pathLength="100" stroke-dasharray="0 200"/></svg><b id="r-obj">—</b></div>
+                  <span class="hint"><span id="r-obj-label">del objetivo</span>, este recuento</span>
+                </div>
               </div>
-              <p class="dock-muestra" id="dock-muestra"></p>
             </div>
             <div class="keypad" id="keypad">
               <button type="button" class="key" data-k="1" aria-label="1">1</button>
@@ -285,7 +290,7 @@
 <script>window.CAMPO = {
   backend: {"anonKey": "sb_publishable_I8HZTXeDp6CsHunMeThAig_gbRfJdHW", "campana": "26-27", "kind": "nube", "url": "https://uvqmghntoklecpacjygx.supabase.co"},
   api: "/campo/api/lotes", post: "/campo/api/recuentos",
-  sw: "/campo/sw.js", scope: "/campo/", version: "2b7cc900f14b",
+  sw: "/campo/sw.js", scope: "/campo/", version: "5f07df08ad05",
   syncTag: "recuentos"
 };</script>
 <script src="/rx/static/vendor/leaflet.js"></script>
@@ -295,6 +300,7 @@
 <script src="/rx/static/campo/campo_map.js"></script>
 <script src="/rx/static/campo/campo_calc.js"></script>
 <script src="/rx/static/campo/campo_export.js"></script>
+<script src="/rx/static/campo/campo_surco.js"></script>
 <script src="/rx/static/campo/campo_apertura.js"></script>
 <script src="/rx/static/campo/campo_app.js"></script>
 </body>

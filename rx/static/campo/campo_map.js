@@ -461,6 +461,6 @@
   // Where to walk to for a unit: a point well inside it (the same rule as for the lot).
   function unitPoint(u) { return place({ contorno: u.geom, unidades: [] }); }
 
-  window.CampoMap = { create, locate, metresTo, contains, polygonsOf, legend, place, unitPoint, ambientes, hasMaterials, hibridoColour, MODES, REPS_TARGET,
+  window.CampoMap = { create, locate, metresTo, contains, polygonsOf, legend, place, unitPoint, ambientes, hasMaterials, hibridoColour, logroColour, MODES, REPS_TARGET,
     NODATA: LOGRO.nodata };
 })();

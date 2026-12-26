@@ -42,6 +42,12 @@
     return area > 0 && contadas >= 0 ? contadas / area * M2_PER_HA : null;
   }
 
+  // How many of them the target is in that sample: what the count is held against while it is typed.
+  function expectedCount(target, surcos, metros, surcoM) {
+    const area = surcos * metros * surcoM;
+    return area > 0 && target > 0 ? target * area / M2_PER_HA : null;
+  }
+
   function kilo(v) { return Math.round(v / 1000) + "k"; }
 
   function metresBetween(a, b) {
@@ -186,7 +192,7 @@
   }
 
   const api = {
-    M2_PER_HA, LIMITS, GPS_BOX, MIN_TOMADO, PRESETS, MIN_N_FIRME, SAME_SPOT_M, uuid4, localISO, when, plantsPerHa, kilo,
+    M2_PER_HA, LIMITS, GPS_BOX, MIN_TOMADO, PRESETS, MIN_N_FIRME, SAME_SPOT_M, uuid4, localISO, when, plantsPerHa, expectedCount, kilo,
     metresBetween, bearing, fold, cropOf, presetsOf, presetOf, defaultPreset, milesimaM, presetMetros,
     chipLabel, byTime, mean, stand, standCv, logro, sameSpot, GOOD_GPS_M, metresToEdge, elsewhere, parseSpacing, lotSpacing, pct, inRange, isOdd, regionLabel, productName,
   };

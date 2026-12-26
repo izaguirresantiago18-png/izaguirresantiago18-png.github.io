@@ -42,7 +42,7 @@ body.campo { font-size: 16px; font-variant-numeric: lining-nums tabular-nums; }
 .ap-texto { position: absolute; left: 20px; right: 20px; top: 78%; display: flex; flex-direction: column; align-items: center; gap: 4px;
   text-align: center; font-size: 17px; font-weight: 600; opacity: 0; }
 .ap-nombre { font-family: var(--title); font-size: 46px; line-height: 1; text-transform: uppercase; overflow-wrap: anywhere; }
-.aterriza .brief-dibujo { visibility: hidden; }
+.ap-logo { position: absolute; left: 50%; top: 50%; width: min(250px, 62vw); transform: translate(-50%, -50%); opacity: 0; }
 .campo-page { padding: 16px; }
 .mono { font-family: ui-monospace, monospace; word-break: break-all; }
 .code { font-family: var(--title); font-size: 34px; letter-spacing: 4px; color: var(--led); }
@@ -301,12 +301,11 @@ body[data-cultivo="maiz"] .next-dir { color: var(--azul-maiz-claro); }   /* the 
 /* ---- repetitions as boxes on the hexagons ---------------------------------------------------------------- */
 #cmap .leaflet-tooltip.unit-label { text-align: center; line-height: 1.15; }
 #cmap .unit-label .pips { font-size: 12px; letter-spacing: 1px; }
-.dock-muestra { display: none; }
 
 /* ---- count without scrolling, in both orientations: keypad on the left; the number, pl/ha and Guardar on
    the right; what to count in one line under it. Steps 1 and 2, photo and extras follow below. ----------- */
 .ficha { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); column-gap: 12px; row-gap: 8px;
-  grid-template-areas: "head head" "where where" "surco surco" "hib hib" "keys cnt" "keys res" "keys save" "keys dm" "err err"
+  grid-template-areas: "head head" "where where" "surco surco" "hib hib" "fila fila" "dm dm" "keys cnt" "keys res" "keys save" "err err"
     "reps reps" "mues mues" "extras extras" "mas mas" "foto foto"; }
 .ficha-head { grid-area: head; }
 .ficha #where { grid-area: where; }
@@ -317,10 +316,26 @@ body[data-cultivo="maiz"] .next-dir { color: var(--azul-maiz-claro); }   /* the 
 .ficha #paso-3 { display: none; }
 .ficha .keypad { grid-area: keys; align-self: start; }
 .ficha .count-box { grid-area: cnt; flex: none; }
-.ficha #result { grid-area: res; gap: 12px; flex-direction: column; }
+.ficha #result { grid-area: res; gap: 12px; flex-direction: column; flex-wrap: nowrap; }   /* side by side, a long number sent the dial down and Guardar with it */
 .ficha #result .num-big { font-size: 28px; }
+/* the row that fills while you type (campo_surco.js). Its height, and two lines under it, are always there: what
+   appears in them never moves the keypad */
+.surco-dib { grid-area: fila; width: 100%; height: 56px; --suelo: var(--tinta-suave); --planta: var(--verde-stine-claro); --planta-rara: var(--aviso); }
+body[data-cultivo="maiz"] .surco-dib { --planta: var(--azul-maiz-claro); }
+html[data-tema="claro"] .surco-dib { --planta: var(--verde-stine); --planta-rara: var(--logro-bajo); }
+html[data-tema="claro"] body[data-cultivo="maiz"] .surco-dib { --planta: var(--azul-maiz); }
+/* the dial: full at what the Rx asks for, in the classes of the map. The rim keeps the light ones readable on white */
+.med-arco { position: relative; width: 96px; }
+.med-arco svg { display: block; width: 100%; fill: none; }
+.med-borde { stroke: var(--tinta-suave); stroke-width: 12; }
+.med-fondo { stroke: var(--fondo); stroke-width: 10; }
+.med-valor { stroke: var(--aviso); stroke-width: 10; }
+.med-arco b { position: absolute; left: 0; right: 0; bottom: 0; text-align: center; font-family: var(--title); font-size: 25px; line-height: 1; }
+.medidor > .hint { display: block; font-size: 13px; line-height: 1.25; }
 .ficha #btn-save { grid-area: save; font-size: 22px; padding: 12px 8px; }
-.ficha .dock-muestra { grid-area: dm; display: block; margin: 0; font-size: 13px; color: var(--tinta-suave); }
+.ficha .dock-muestra { grid-area: dm; display: block; margin: 0; min-height: 36px; font-size: 13px; line-height: 18px; color: var(--tinta-suave); }
+.ficha .dock-muestra.is-odd { color: var(--aviso); font-weight: 600; }
+html[data-tema="claro"] .ficha .dock-muestra.is-odd { color: var(--tinta); }
 .ficha #form-error { grid-area: err; }
 .ficha section[aria-labelledby="paso-2"] { grid-area: reps; }
 .ficha section[aria-labelledby="paso-1"] { grid-area: mues; }
@@ -330,7 +345,6 @@ body[data-cultivo="maiz"] .next-dir { color: var(--azul-maiz-claro); }   /* the 
 .ficha .paso-n { display: none; }
 @media (max-width: 900px) {
   #cmap { height: 36vh; min-height: 280px; }
-  .ficha #result { flex-direction: row; }
   .hud-cell { padding: 5px 8px; }
 }
 /* ---- lot list: briefing of the lot you are in, Lista | Mapa, search + filter, thin rows -------------------- */
